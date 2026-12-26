@@ -1,30 +1,48 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-
 import 'package:revnexa_flutter_app/main.dart';
+import 'package:revnexa_flutter_app/models/models.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
+  testWidgets('Splash screen renders Revnexa branding', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(const RevnexaApp());
+    expect(find.text('Revnexa'), findsOneWidget);
+    expect(find.text('AI-Powered Review Trust'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1300));
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  test('ReviewAnalysisModel parses backend payload', () {
+    final model = ReviewAnalysisModel.fromJson({
+      'id': 'abc123',
+      'productName': 'Boat Airdopes 141 TWS Earbuds',
+      'category': 'Electronics',
+      'reviewText': 'Best product in the entire universe!!',
+      'charCount': 37,
+      'type': 'Fake',
+      'statusLabel': 'Potentially Fake',
+      'confidencePercent': 85,
+      'alertTitle': 'Suspicious Pattern Alert',
+      'alertMessage': 'Multiple promotional superlatives were detected.',
+      'explanation': 'AI prediction indicates this review is potentially fake.',
+      'highlightedPhrases': ['Best product in the entire universe!!'],
+      'signals': [
+        {
+          'title': 'Extreme Superlatives',
+          'subtitle': 'Unqualified praise without product specifics',
+          'severityLabel': 'High',
+          'isHigh': true,
+        },
+      ],
+      'isSaved': true,
+      'createdAt': '2026-12-26T05:00:00.000Z',
+    });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(model.id, 'abc123');
+    expect(model.type, 'Fake');
+    expect(model.confidencePercent, 85);
+    expect(model.signals.length, 1);
+    expect(model.signals.first.isHigh, isTrue);
+    expect(model.isSaved, isTrue);
   });
 }

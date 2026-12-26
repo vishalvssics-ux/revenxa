@@ -1,36 +1,70 @@
 import 'package:flutter/material.dart';
 
+import 'models/models.dart';
+import 'prediction_result.dart';
+import 'services/api_service.dart';
 
 class ReviewAnalysisHomePage extends StatefulWidget {
-  const ReviewAnalysisHomePage({super.key});
+  const ReviewAnalysisHomePage({
+    super.key,
+    this.onBack,
+    this.onAnalysisComplete,
+  });
+
+  final VoidCallback? onBack;
+  final VoidCallback? onAnalysisComplete;
 
   @override
   State<ReviewAnalysisHomePage> createState() => _ReviewAnalysisHomePageState();
 }
 
 class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
-  final List<String> _categories = ['Electronics', 'Fashion', 'Home', 'Beauty'];
+  final List<String> _categories = [
+    'Electronics',
+    'Fashion',
+    'Home',
+    'Beauty',
+    'Other',
+  ];
   String _selectedCategory = 'Electronics';
 
-  final TextEditingController _productController = TextEditingController(
-    text: 'Boat Airdopes 141 TWS Earbuds',
-  );
+  final TextEditingController _productController = TextEditingController();
+  final TextEditingController _reviewController = TextEditingController();
 
-  final TextEditingController _reviewController = TextEditingController(
-    text:
-        'Best product in the entire universe!! 100% must buy right now amazing quality wow!!! Seller is number one best in market forever.',
-  );
+  List<ReviewSampleModel> _samples = const [
+    ReviewSampleModel(
+      label: 'Over-hyped praise',
+      productName: 'Boat Airdopes 141 TWS Earbuds',
+      category: 'Electronics',
+      reviewText:
+          'Best product in the entire universe!! 100% must buy right now amazing quality wow!!! Seller is number one best in market forever.',
+    ),
+    ReviewSampleModel(
+      label: 'Balanced feedback',
+      productName: 'Sony WH-1000XM5 Headphones',
+      category: 'Electronics',
+      reviewText:
+          'Battery backup easily lasts around a day of moderate calls and music. Bass is punchy for the price, though touch controls feel slightly sensitive.',
+    ),
+  ];
 
-  static const String _overHypedSample =
-      'Best product in the entire universe!! 100% must buy right now amazing quality wow!!! Seller is number one best in market forever.';
-
-  static const String _balancedSample =
-      'Battery backup easily lasts around a day of moderate calls and music. Bass is punchy for the price, though touch controls feel slightly sensitive.';
+  bool _isAnalyzing = false;
 
   @override
   void initState() {
     super.initState();
     _reviewController.addListener(_onReviewChanged);
+    _loadSamples();
+  }
+
+  Future<void> _loadSamples() async {
+    try {
+      final fetched = await ApiService.instance.getSamples();
+      if (!mounted || fetched.isEmpty) return;
+      setState(() => _samples = fetched);
+    } catch (_) {
+      // Keep default fallback samples
+    }
   }
 
   void _onReviewChanged() {
@@ -45,18 +79,25 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
     super.dispose();
   }
 
-  void _applySample(String sampleText) {
-    _reviewController.text = sampleText;
-    _reviewController.selection = TextSelection.fromPosition(
-      TextPosition(offset: _reviewController.text.length),
-    );
+  void _applySample(ReviewSampleModel sample) {
+    setState(() {
+      _productController.text = sample.productName;
+      _selectedCategory = _categories.contains(sample.category)
+          ? sample.category
+          : 'Other';
+      _reviewController.text = sample.reviewText;
+      _reviewController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _reviewController.text.length),
+      );
+    });
   }
 
   void _clearReviewText() {
     _reviewController.clear();
   }
 
-  void _analyzeReview() {
+  Future<void> _analyzeReview() async {
+    FocusScope.of(context).unfocus();
     final productName = _productController.text.trim();
     final reviewText = _reviewController.text.trim();
 
@@ -67,24 +108,42 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
       return;
     }
 
-    // Hook your NLP/ML backend API call here.
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Analysis Queued'),
-        content: Text(
-          'Product: ${productName.isEmpty ? "Untitled" : productName}\n'
-          'Category: $_selectedCategory\n'
-          'Characters: ${reviewText.length}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('OK'),
+    setState(() => _isAnalyzing = true);
+    try {
+      final analysis = await ApiService.instance.analyzeReview(
+        productName: productName.isEmpty ? 'Untitled Product' : productName,
+        category: _selectedCategory,
+        reviewText: reviewText,
+      );
+      if (!mounted) return;
+      widget.onAnalysisComplete?.call();
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PredictionResultPage(
+            analysis: analysis,
+            onChanged: widget.onAnalysisComplete,
+            onScanAnother: () {
+              _productController.clear();
+              _reviewController.clear();
+            },
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Analysis failed. Please try again.')),
+      );
+    } finally {
+      if (mounted) setState(() => _isAnalyzing = false);
+    }
   }
 
   @override
@@ -101,7 +160,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: headingText),
-          onPressed: () => Navigator.maybePop(context),
+          onPressed: widget.onBack ?? () => Navigator.maybePop(context),
         ),
         titleSpacing: 0,
         title: const Text(
@@ -175,9 +234,11 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
               TextField(
                 controller: _productController,
                 textInputAction: TextInputAction.next,
+                maxLength: 160,
                 style: const TextStyle(fontSize: 14.5, color: headingText),
                 decoration: const InputDecoration(
                   hintText: 'Enter product name',
+                  counterText: '',
                 ),
               ),
               const SizedBox(height: 6),
@@ -263,6 +324,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 controller: _reviewController,
                 maxLines: 6,
                 minLines: 5,
+                maxLength: 5000,
                 style: const TextStyle(
                   fontSize: 14,
                   color: headingText,
@@ -271,6 +333,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 decoration: const InputDecoration(
                   hintText: 'Paste or type a product review here...',
                   alignLabelWithHint: true,
+                  counterText: '',
                 ),
               ),
               const SizedBox(height: 8),
@@ -285,7 +348,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    '$charCount\nchars',
+                    '$charCount / 5000\nchars',
                     textAlign: TextAlign.right,
                     style: const TextStyle(
                       fontSize: 11.5,
@@ -320,16 +383,14 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
-                      children: [
-                        _SamplePillButton(
-                          label: 'Over-hyped praise',
-                          onTap: () => _applySample(_overHypedSample),
-                        ),
-                        _SamplePillButton(
-                          label: 'Balanced feedback',
-                          onTap: () => _applySample(_balancedSample),
-                        ),
-                      ],
+                      children: _samples
+                          .map(
+                            (sample) => _SamplePillButton(
+                              label: sample.label,
+                              onTap: () => _applySample(sample),
+                            ),
+                          )
+                          .toList(),
                     ),
                   ],
                 ),
@@ -341,7 +402,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: _analyzeReview,
+                  onPressed: _isAnalyzing ? null : _analyzeReview,
                   style: FilledButton.styleFrom(
                     backgroundColor: primaryTeal,
                     foregroundColor: Colors.white,
@@ -349,10 +410,19 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                       borderRadius: BorderRadius.circular(26),
                     ),
                   ),
-                  icon: const Icon(Icons.psychology_outlined, size: 20),
-                  label: const Text(
-                    'Analyze Review',
-                    style: TextStyle(
+                  icon: _isAnalyzing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.psychology_outlined, size: 20),
+                  label: Text(
+                    _isAnalyzing ? 'Analyzing...' : 'Analyze Review',
+                    style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                     ),

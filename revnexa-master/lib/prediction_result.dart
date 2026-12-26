@@ -1,155 +1,176 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-
-
-class PredictionResultApp extends StatelessWidget {
-  const PredictionResultApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    const primaryTeal = Color(0xFF0E635A);
-
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Prediction Result',
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: Colors.white,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: primaryTeal,
-          primary: primaryTeal,
-          surface: Colors.white,
-        ),
-      ),
-      home: const PredictionResultPage(
-        data: PredictionResultData(
-          alertTitle: 'Suspicious Pattern Alert',
-          alertMessage:
-              'Multiple promotional superlatives and repetitive exclamation marks were detected.',
-          statusLabel: 'Potentially Fake',
-          timestampLabel: 'Today, 10:42 AM',
-          confidencePercent: 89,
-          explanation:
-              'AI prediction indicates this review is potentially fake. Machine learning models estimate likelihood and cannot guarantee authenticity.',
-          productName: 'Boat Airdopes 141 TWS Earbuds',
-          category: 'Electronics',
-          reviewText:
-              'Best product in the entire universe!! 100% must buy right now amazing quality wow!!! Seller is number one best in market forever.',
-          highlightedPhrases: [
-            'Best product in the entire universe!!',
-            '100% must buy right now',
-          ],
-          signals: [
-            NlpSignal(
-              title: 'Extreme Superlatives',
-              subtitle: 'Unqualified praise without product specifics',
-              severityLabel: 'High',
-              isHigh: true,
-            ),
-            NlpSignal(
-              title: 'Punctuation Spike',
-              subtitle: 'Repeated exclamation marks in short span',
-              severityLabel: 'Med',
-              isHigh: false,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class PredictionResultData {
-  const PredictionResultData({
-    required this.alertTitle,
-    required this.alertMessage,
-    required this.statusLabel,
-    required this.timestampLabel,
-    required this.confidencePercent,
-    required this.explanation,
-    required this.productName,
-    required this.category,
-    required this.reviewText,
-    required this.highlightedPhrases,
-    required this.signals,
-  });
-
-  final String alertTitle;
-  final String alertMessage;
-  final String statusLabel;
-  final String timestampLabel;
-  final int confidencePercent;
-  final String explanation;
-  final String productName;
-  final String category;
-  final String reviewText;
-  final List<String> highlightedPhrases;
-  final List<NlpSignal> signals;
-}
-
-class NlpSignal {
-  const NlpSignal({
-    required this.title,
-    required this.subtitle,
-    required this.severityLabel,
-    required this.isHigh,
-  });
-
-  final String title;
-  final String subtitle;
-  final String severityLabel;
-  final bool isHigh;
-}
+import 'models/models.dart';
+import 'services/api_service.dart';
 
 class PredictionResultPage extends StatefulWidget {
   const PredictionResultPage({
     super.key,
-    required this.data,
-    this.onSaveToHistory,
+    required this.analysis,
+    this.fetchLatest = false,
     this.onScanAnother,
-    this.onShare,
+    this.onChanged,
   });
 
-  final PredictionResultData data;
-  final VoidCallback? onSaveToHistory;
+  final ReviewAnalysisModel analysis;
+  final bool fetchLatest;
   final VoidCallback? onScanAnother;
-  final VoidCallback? onShare;
+  final VoidCallback? onChanged;
 
   @override
   State<PredictionResultPage> createState() => _PredictionResultPageState();
 }
 
 class _PredictionResultPageState extends State<PredictionResultPage> {
-  bool _isSaved = false;
+  late ReviewAnalysisModel _analysis;
+  bool _isSaving = false;
+  bool _isDeleting = false;
+  bool _isRefreshing = false;
 
-  void _handleSave() {
-    setState(() => _isSaved = true);
-    widget.onSaveToHistory?.call();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Saved analysis to history.')),
+  @override
+  void initState() {
+    super.initState();
+    _analysis = widget.analysis;
+    if (widget.fetchLatest && _analysis.id.isNotEmpty) {
+      _refreshDetails();
+    }
+  }
+
+  Future<void> _refreshDetails() async {
+    setState(() => _isRefreshing = true);
+    try {
+      final latest = await ApiService.instance.getReviewById(_analysis.id);
+      if (!mounted) return;
+      setState(() => _analysis = latest);
+    } catch (_) {
+      // Keep showing initial analysis if refresh fails
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
+  }
+
+  Future<void> _toggleSave() async {
+    if (_analysis.id.isEmpty || _isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      final updated = await ApiService.instance.toggleSaveReview(
+        _analysis.id,
+        isSaved: !_analysis.isSaved,
+      );
+      if (!mounted) return;
+      setState(() => _analysis = updated);
+      widget.onChanged?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            updated.isSaved
+                ? 'Saved analysis to history.'
+                : 'Removed from saved history.',
+          ),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    if (_analysis.id.isEmpty || _isDeleting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete Analysis'),
+        content: const Text(
+          'Are you sure you want to permanently remove this review analysis?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFC62828),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
     );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeleting = true);
+    try {
+      await ApiService.instance.deleteReview(_analysis.id);
+      if (!mounted) return;
+      widget.onChanged?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Review analysis deleted.')),
+      );
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _isDeleting = false);
+    }
   }
 
   void _handleScanAnother() {
-    if (widget.onScanAnother != null) {
-      widget.onScanAnother!();
-    } else {
-      Navigator.maybePop(context);
-    }
+    Navigator.pop(context);
+    widget.onScanAnother?.call();
   }
 
-  void _handleShare() {
-    if (widget.onShare != null) {
-      widget.onShare!();
-      return;
-    }
+  Future<void> _handleShare() async {
+    final summary =
+        'Revnexa Result\nProduct: ${_analysis.productName} (${_analysis.category})\n'
+        'Verdict: ${_analysis.statusLabel} (${_analysis.confidencePercent}%)\n'
+        'Alert: ${_analysis.alertMessage}\n'
+        'Review: "${_analysis.reviewText}"';
+    await Clipboard.setData(ClipboardData(text: summary));
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '${widget.data.productName} — ${widget.data.confidencePercent}% ${widget.data.statusLabel}',
-        ),
-      ),
+      const SnackBar(content: Text('Analysis summary copied to clipboard.')),
     );
+  }
+
+  ({Color accent, Color bg, Color highlightBg, Color highlightText, IconData icon})
+      _themeForType(String type) {
+    switch (type) {
+      case 'Genuine':
+        return (
+          accent: const Color(0xFF087F75),
+          bg: const Color(0xFFDDF4EF),
+          highlightBg: const Color(0xFFDDF4EF),
+          highlightText: const Color(0xFF085C54),
+          icon: Icons.verified_user_outlined,
+        );
+      case 'Suspicious':
+        return (
+          accent: const Color(0xFFB7791F),
+          bg: const Color(0xFFFFF3DC),
+          highlightBg: const Color(0xFFFFECC4),
+          highlightText: const Color(0xFF744210),
+          icon: Icons.warning_amber_rounded,
+        );
+      default:
+        return (
+          accent: const Color(0xFFC62828),
+          bg: const Color(0xFFFDECEB),
+          highlightBg: const Color(0xFFFDE0DC),
+          highlightText: const Color(0xFF7F1D1D),
+          icon: Icons.error_outline,
+        );
+    }
   }
 
   @override
@@ -157,13 +178,13 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
     const primaryTeal = Color(0xFF0E635A);
     const headingText = Color(0xFF131A1F);
     const mutedText = Color(0xFF5F6B73);
-    const alertRed = Color(0xFFC62828);
-    const alertBg = Color(0xFFFDECEB);
     const cardBorder = Color(0xFFE4E8EC);
 
-    final progressValue = (widget.data.confidencePercent.clamp(0, 100)) / 100.0;
+    final style = _themeForType(_analysis.type);
+    final progressValue = (_analysis.confidencePercent.clamp(0, 100)) / 100.0;
 
     return Scaffold(
+      backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
@@ -182,6 +203,18 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
           ),
         ),
         actions: [
+          if (_analysis.id.isNotEmpty)
+            IconButton(
+              icon: _isDeleting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.delete_outline, color: Color(0xFFC62828)),
+              onPressed: _isDeleting ? null : _confirmDelete,
+              tooltip: 'Delete analysis',
+            ),
           Container(
             margin: const EdgeInsets.only(right: 14),
             decoration: const BoxDecoration(
@@ -191,13 +224,15 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
             child: IconButton(
               icon: const Icon(Icons.share_outlined, size: 18, color: headingText),
               onPressed: _handleShare,
-              tooltip: 'Share result',
+              tooltip: 'Copy summary',
             ),
           ),
         ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 1, color: Color(0xFFECEFF1)),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: _isRefreshing
+              ? const LinearProgressIndicator(minHeight: 2)
+              : const Divider(height: 1, thickness: 1, color: Color(0xFFECEFF1)),
         ),
       ),
       body: SafeArea(
@@ -206,19 +241,19 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Suspicious Pattern Alert Banner
+              // Alert Banner
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: alertBg,
+                  color: style.bg,
                   borderRadius: BorderRadius.circular(18),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.data.alertTitle,
+                      _analysis.alertTitle,
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -229,18 +264,14 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: 2),
-                          child: Icon(
-                            Icons.error_outline,
-                            size: 18,
-                            color: alertRed,
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(style.icon, size: 18, color: style.accent),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            widget.data.alertMessage,
+                            _analysis.alertMessage,
                             style: const TextStyle(
                               fontSize: 13.5,
                               color: Color(0xFF2A3136),
@@ -276,31 +307,28 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: alertBg,
+                            color: style.bg,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
-                                Icons.shield_outlined,
-                                size: 14,
-                                color: alertRed,
-                              ),
+                              Icon(Icons.shield_outlined,
+                                  size: 14, color: style.accent),
                               const SizedBox(width: 5),
                               Text(
-                                widget.data.statusLabel,
-                                style: const TextStyle(
+                                _analysis.statusLabel,
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: alertRed,
+                                  color: style.accent,
                                 ),
                               ),
                             ],
                           ),
                         ),
                         Text(
-                          widget.data.timestampLabel,
+                          _analysis.timestampLabel,
                           style: const TextStyle(
                             fontSize: 12,
                             color: mutedText,
@@ -324,11 +352,11 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                           ),
                         ),
                         Text(
-                          '${widget.data.confidencePercent}%',
-                          style: const TextStyle(
+                          '${_analysis.confidencePercent}%',
+                          style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w700,
-                            color: alertRed,
+                            color: style.accent,
                           ),
                         ),
                       ],
@@ -340,14 +368,12 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                         value: progressValue,
                         minHeight: 8,
                         backgroundColor: const Color(0xFFECEFF1),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          Color(0xFFB71C1C),
-                        ),
+                        valueColor: AlwaysStoppedAnimation<Color>(style.accent),
                       ),
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      widget.data.explanation,
+                      _analysis.explanation,
                       style: const TextStyle(
                         fontSize: 13.5,
                         color: mutedText,
@@ -372,7 +398,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Product • ${widget.data.category}',
+                      'Product • ${_analysis.category}',
                       style: const TextStyle(
                         fontSize: 12,
                         color: mutedText,
@@ -381,7 +407,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      widget.data.productName,
+                      _analysis.productName,
                       style: const TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w700,
@@ -397,8 +423,10 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: _HighlightedReviewText(
-                        text: widget.data.reviewText,
-                        highlights: widget.data.highlightedPhrases,
+                        text: _analysis.reviewText,
+                        highlights: _analysis.highlightedPhrases,
+                        highlightBg: style.highlightBg,
+                        highlightColor: style.highlightText,
                       ),
                     ),
                   ],
@@ -416,20 +444,35 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                 ),
               ),
               const SizedBox(height: 12),
-              ...widget.data.signals.map(
-                (signal) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _SignalCard(signal: signal),
+              if (_analysis.signals.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: cardBorder),
+                  ),
+                  child: const Text(
+                    'No suspicious signals detected in this review.',
+                    style: TextStyle(fontSize: 13.5, color: mutedText),
+                  ),
+                )
+              else
+                ..._analysis.signals.map(
+                  (signal) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _SignalCard(signal: signal),
+                  ),
                 ),
-              ),
               const SizedBox(height: 10),
 
-              // Save to History Button
+              // Save / Remove Bookmark Button
               SizedBox(
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: _handleSave,
+                  onPressed: _isSaving ? null : _toggleSave,
                   style: FilledButton.styleFrom(
                     backgroundColor: primaryTeal,
                     foregroundColor: Colors.white,
@@ -437,12 +480,25 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                       borderRadius: BorderRadius.circular(26),
                     ),
                   ),
-                  icon: Icon(
-                    _isSaved ? Icons.bookmark : Icons.bookmark_add_outlined,
-                    size: 20,
-                  ),
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          _analysis.isSaved
+                              ? Icons.bookmark
+                              : Icons.bookmark_add_outlined,
+                          size: 20,
+                        ),
                   label: Text(
-                    _isSaved ? 'Saved to History' : 'Save to History',
+                    _analysis.isSaved
+                        ? 'Saved to History (Tap to unsave)'
+                        : 'Save to History',
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
@@ -487,10 +543,14 @@ class _HighlightedReviewText extends StatelessWidget {
   const _HighlightedReviewText({
     required this.text,
     required this.highlights,
+    required this.highlightBg,
+    required this.highlightColor,
   });
 
   final String text;
   final List<String> highlights;
+  final Color highlightBg;
+  final Color highlightColor;
 
   @override
   Widget build(BuildContext context) {
@@ -500,30 +560,33 @@ class _HighlightedReviewText extends StatelessWidget {
       height: 1.5,
     );
 
+    final lowerText = text.toLowerCase();
+    final lowerHighlights =
+        highlights.where((h) => h.isNotEmpty).map((h) => h.toLowerCase()).toList();
+
     final spans = <InlineSpan>[const TextSpan(text: '"', style: baseStyle)];
 
     int index = 0;
     while (index < text.length) {
-      String? matchedPhrase;
-      for (final phrase in highlights) {
-        if (phrase.isNotEmpty && text.startsWith(phrase, index)) {
-          matchedPhrase = phrase;
-          break;
+      int matchLength = 0;
+      for (final phrase in lowerHighlights) {
+        if (lowerText.startsWith(phrase, index) && phrase.length > matchLength) {
+          matchLength = phrase.length;
         }
       }
 
-      if (matchedPhrase != null) {
+      if (matchLength > 0) {
         spans.add(
           TextSpan(
-            text: matchedPhrase,
+            text: text.substring(index, index + matchLength),
             style: baseStyle.copyWith(
-              backgroundColor: const Color(0xFFFDE0DC),
-              color: const Color(0xFF7F1D1D),
+              backgroundColor: highlightBg,
+              color: highlightColor,
               fontWeight: FontWeight.w500,
             ),
           ),
         );
-        index += matchedPhrase.length;
+        index += matchLength;
       } else {
         spans.add(TextSpan(text: text[index], style: baseStyle));
         index++;
@@ -532,21 +595,25 @@ class _HighlightedReviewText extends StatelessWidget {
 
     spans.add(const TextSpan(text: '"', style: baseStyle));
 
-    return RichText(
-      text: TextSpan(children: spans),
-    );
+    return RichText(text: TextSpan(children: spans));
   }
 }
 
 class _SignalCard extends StatelessWidget {
   const _SignalCard({required this.signal});
 
-  final NlpSignal signal;
+  final NlpSignalModel signal;
 
   @override
   Widget build(BuildContext context) {
-    final severityColor =
-        signal.isHigh ? const Color(0xFFC62828) : const Color(0xFFB7791F);
+    final Color severityColor;
+    if (signal.isHigh || signal.severityLabel == 'High') {
+      severityColor = const Color(0xFFC62828);
+    } else if (signal.severityLabel == 'Low') {
+      severityColor = const Color(0xFF087F75);
+    } else {
+      severityColor = const Color(0xFFB7791F);
+    }
 
     return Container(
       width: double.infinity,

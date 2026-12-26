@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:revnexa_flutter_app/Homepage.dart';
-import 'package:revnexa_flutter_app/forgot_password.dart';
-import 'register.dart';
 
+import 'Homepage.dart';
+import 'forgot_password.dart';
+import 'register.dart';
+import 'services/api_service.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -12,16 +13,54 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
-  
 
   bool passwordVisible = false;
+  bool isLoading = false;
+  String? errorMessage;
 
   final formKey = GlobalKey<FormState>();
 
   final Color teal = const Color(0xFF006D67);
+
+  @override
+  void dispose() {
+    emailController.dispose();
+    passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _signIn() async {
+    FocusScope.of(context).unfocus();
+    if (!formKey.currentState!.validate()) return;
+
+    setState(() {
+      isLoading = true;
+      errorMessage = null;
+    });
+
+    try {
+      await ApiService.instance.login(
+        email: emailController.text,
+        password: passwordController.text,
+      );
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const HomePage()),
+        (_) => false,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => errorMessage = e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => errorMessage = 'Unable to sign in. Please try again.');
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,19 +71,14 @@ class _LoginPageState extends State<LoginPage> {
             child: Container(
               constraints: const BoxConstraints(maxWidth: 430),
               padding: const EdgeInsets.all(24),
-
               child: Form(
                 key: formKey,
-
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-
                     // LOGO AND APP NAME
-
                     Row(
                       children: [
-
                         CircleAvatar(
                           radius: 23,
                           backgroundColor: teal,
@@ -54,13 +88,10 @@ class _LoginPageState extends State<LoginPage> {
                             size: 25,
                           ),
                         ),
-
                         const SizedBox(width: 10),
-
                         const Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-
                             Text(
                               'Revnexa',
                               style: TextStyle(
@@ -68,22 +99,18 @@ class _LoginPageState extends State<LoginPage> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-
                             Text(
                               'Review Trust AI',
                               style: TextStyle(fontSize: 12),
                             ),
-
                           ],
                         ),
-
                       ],
                     ),
 
-                    const SizedBox(height: 180),
+                    const SizedBox(height: 56),
 
                     // WELCOME TEXT
-
                     const Text(
                       'Welcome back',
                       style: TextStyle(
@@ -91,57 +118,72 @@ class _LoginPageState extends State<LoginPage> {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-
                     const SizedBox(height: 5),
-
                     const Text(
                       'Sign in to access your review analyses and saved history.',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.black87,
-                      ),
+                      style: TextStyle(fontSize: 14, color: Colors.black87),
                     ),
 
-                    const SizedBox(height: 25),
+                    const SizedBox(height: 22),
+
+                    if (errorMessage != null) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDECEB),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFF5C2C0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.error_outline,
+                              color: Color(0xFFC62828),
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                errorMessage!,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF7F1D1D),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
 
                     // EMAIL
-
                     const Text(
                       'Email',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.bold),
                     ),
-
                     const SizedBox(height: 7),
-
                     TextFormField(
                       controller: emailController,
-
                       keyboardType: TextInputType.emailAddress,
-
+                      textInputAction: TextInputAction.next,
                       decoration: InputDecoration(
                         hintText: 'Enter your email',
-
                         prefixIcon: const Icon(Icons.mail_outline),
-
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
-
                         contentPadding: const EdgeInsets.all(15),
                       ),
-
                       validator: (value) {
-                        if (value == null || value.isEmpty) {
+                        if (value == null || value.trim().isEmpty) {
                           return 'Please enter your email';
                         }
-
-                        if (!value.contains('@') ||
-                            !value.contains('.')) {
+                        if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                            .hasMatch(value.trim())) {
                           return 'Please enter a valid email';
                         }
-
                         return null;
                       },
                     ),
@@ -149,52 +191,38 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 15),
 
                     // PASSWORD
-
                     const Text(
                       'Password',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.bold),
                     ),
-
                     const SizedBox(height: 7),
-
                     TextFormField(
                       controller: passwordController,
-
                       obscureText: !passwordVisible,
-
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => isLoading ? null : _signIn(),
                       decoration: InputDecoration(
                         hintText: 'Enter your password',
-
                         prefixIcon: const Icon(Icons.lock_outline),
-
                         suffixIcon: IconButton(
                           icon: Icon(
                             passwordVisible
                                 ? Icons.visibility
                                 : Icons.visibility_off,
                           ),
-
                           onPressed: () {
-                            setState(() {
-                              passwordVisible = !passwordVisible;
-                            });
+                            setState(() => passwordVisible = !passwordVisible);
                           },
                         ),
-
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
-
                         contentPadding: const EdgeInsets.all(15),
                       ),
-
                       validator: (value) {
                         if (value == null || value.isEmpty) {
                           return 'Please enter your password';
                         }
-
                         return null;
                       },
                     ),
@@ -202,31 +230,26 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 8),
 
                     // FORGOT PASSWORD
-
                     Align(
-  alignment: Alignment.centerRight,
-
-  child: TextButton(
-    onPressed: () {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => const ForgotPasswordPage(),
-        ),
-      );
-    },
-
-    child: const Text('Forgot password?'),
-  ),
-),
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ForgotPasswordPage(),
+                            ),
+                          );
+                        },
+                        child: const Text('Forgot password?'),
+                      ),
+                    ),
                     const SizedBox(height: 10),
 
                     // SIGN IN BUTTON
-
                     SizedBox(
                       width: double.infinity,
                       height: 52,
-
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: teal,
@@ -235,52 +258,43 @@ class _LoginPageState extends State<LoginPage> {
                             borderRadius: BorderRadius.circular(30),
                           ),
                         ),
-
-                        onPressed: () {
-                          Navigator.push(context, MaterialPageRoute(builder: (context)=>HomePage()));
-                          // if (formKey.currentState!.validate()) {
-                          //   ScaffoldMessenger.of(context).showSnackBar(
-                          //     const SnackBar(
-                          //       content: Text('Login successful validation'),
-                          //     ),
-                          //   );
-                          // }
-                        },
-
-                        child: const Text(
-                          'Sign In',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
+                        onPressed: isLoading ? null : _signIn,
+                        child: isLoading
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Sign In',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
                       ),
                     ),
 
-                    const SizedBox(height: 150),
+                    const SizedBox(height: 48),
 
                     // REGISTER NAVIGATION
-
                     Center(
                       child: Wrap(
                         alignment: WrapAlignment.center,
                         children: [
-
-                          const Text(
-                            'New to Revnexa? ',
-                          ),
-
+                          const Text('New to Revnexa? '),
                           GestureDetector(
                             onTap: () {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (context) =>
-                                      const RegisterPage(),
+                                  builder: (_) => const RegisterPage(),
                                 ),
                               );
                             },
-
                             child: Text(
                               'Create account',
                               style: TextStyle(
@@ -289,11 +303,9 @@ class _LoginPageState extends State<LoginPage> {
                               ),
                             ),
                           ),
-
                         ],
                       ),
                     ),
-
                   ],
                 ),
               ),

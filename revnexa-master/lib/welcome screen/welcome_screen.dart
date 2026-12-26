@@ -74,7 +74,7 @@ class WelcomePage extends StatelessWidget {
                         Navigator.pushReplacement(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => const HomePage(),
+                            builder: (context) => const LoginPage(),
                           ),
                         );
                       },
@@ -450,7 +450,7 @@ class WelcomePage extends StatelessWidget {
 
                         TextButton(
                           onPressed: () {
-                            Navigator.push(
+                            Navigator.pushReplacement(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => const LoginPage(),
@@ -487,28 +487,5 @@ class WelcomePage extends StatelessWidget {
   }
 }
 
-
-// HOME PAGE
-
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Color(0xFFF8FAF9),
-
-      body: Center(
-        child: Text(
-          'Revnexa Home Page',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 

@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:revnexa_flutter_app/welcome%20screen/welcome_screen.dart';
 
-
-
-// SPLASH SCREEN
+import '../Homepage.dart';
+import '../services/api_service.dart';
+import '../welcome screen/welcome_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -13,65 +12,83 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  bool _navigated = false;
+
   @override
   void initState() {
-  splashpage()
-;    super.initState();
+    super.initState();
+    _bootstrap();
   }
-  void splashpage()async{
-    await Future.delayed(Duration(milliseconds: 1500));
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (context)=>WelcomePage()));
-    
+
+  Future<void> _bootstrap() async {
+    await ApiService.instance.init();
+    bool hasValidSession = false;
+
+    if (ApiService.instance.isAuthenticated) {
+      try {
+        await ApiService.instance.getMe();
+        hasValidSession = true;
+      } catch (_) {
+        await ApiService.instance.logout();
+      }
+    }
+
+    await Future.delayed(const Duration(milliseconds: 1200));
+    if (!mounted || _navigated) return;
+    _navigated = true;
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            hasValidSession ? const HomePage() : const WelcomePage(),
+      ),
+    );
   }
+
+  void _goToWelcome() {
+    if (_navigated) return;
+    _navigated = true;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const WelcomePage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF202626),
-
       body: SafeArea(
         child: Container(
           margin: const EdgeInsets.all(6),
-
           decoration: BoxDecoration(
             color: const Color(0xFFF5FAF9),
             borderRadius: BorderRadius.circular(12),
           ),
-
           child: Stack(
             children: [
-
               // CENTER CONTENT
-
               Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-
-                    // LOGO
-
                     Container(
                       height: 73,
                       width: 73,
-
                       decoration: BoxDecoration(
                         color: const Color(0xFF087F75),
                         borderRadius: BorderRadius.circular(19),
                       ),
-
                       child: const Icon(
                         Icons.verified_user,
                         color: Colors.white,
                         size: 37,
                       ),
                     ),
-
                     const SizedBox(height: 12),
-
-                    // APP NAME
-
                     const Text(
                       'Revnexa',
-
                       style: TextStyle(
                         fontSize: 23,
                         fontWeight: FontWeight.bold,
@@ -79,14 +96,9 @@ class _SplashScreenState extends State<SplashScreen> {
                         color: Color(0xFF111817),
                       ),
                     ),
-
                     const SizedBox(height: 3),
-
-                    // SUBTITLE
-
                     const Text(
                       'AI-Powered Review Trust',
-
                       style: TextStyle(
                         fontSize: 12,
                         color: Color(0xFF626D6B),
@@ -97,24 +109,17 @@ class _SplashScreenState extends State<SplashScreen> {
               ),
 
               // BOTTOM CONTENT
-
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 32,
-
                 child: Column(
                   children: [
-
-                    // PROGRESS BAR
-
                     SizedBox(
                       width: 110,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-
                         child: const LinearProgressIndicator(
-                          value: 0.65,
                           minHeight: 4,
                           backgroundColor: Color(0xFFE1E8E6),
                           valueColor: AlwaysStoppedAnimation(
@@ -123,43 +128,24 @@ class _SplashScreenState extends State<SplashScreen> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 12),
-
-                    // GET STARTED BUTTON
-
                     OutlinedButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const HomePage(),
-                          ),
-                        );
-                      },
-
+                      onPressed: _goToWelcome,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.black,
-                        side: const BorderSide(
-                          color: Color(0xFFD5DEDB),
-                        ),
-
+                        side: const BorderSide(color: Color(0xFFD5DEDB)),
                         backgroundColor: const Color(0xFFF5FAF9),
-
                         padding: const EdgeInsets.symmetric(
                           horizontal: 18,
                           vertical: 7,
                         ),
-
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(25),
                         ),
                       ),
-
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-
                           Text(
                             'Get Started',
                             style: TextStyle(
@@ -167,24 +153,14 @@ class _SplashScreenState extends State<SplashScreen> {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-
                           SizedBox(width: 9),
-
-                          Icon(
-                            Icons.arrow_forward,
-                            size: 15,
-                          ),
+                          Icon(Icons.arrow_forward, size: 15),
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 11),
-
-                    // VERSION TEXT
-
                     const Text(
                       'NLP Review Verification • V1.0',
-
                       style: TextStyle(
                         fontSize: 10,
                         color: Color(0xFF424D4A),
@@ -195,40 +171,6 @@ class _SplashScreenState extends State<SplashScreen> {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-
-// HOME PAGE
-
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAF9),
-
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        title: const Text(
-          'Revnexa',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-
-      body: const Center(
-        child: Text(
-          'Welcome to Revnexa!',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
           ),
         ),
       ),
