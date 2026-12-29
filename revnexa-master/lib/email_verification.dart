@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import 'confirmation.dart';
 import 'login.dart';
+import 'providers/auth_provider.dart';
 import 'reset_password.dart';
-import 'services/api_service.dart';
 
 class EmailVerificationPage extends StatefulWidget {
   final String email;
@@ -37,19 +38,19 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
 
   Timer? timer;
   late int remainingSeconds;
-  String _devCode = '';
-  bool isVerifying = false;
   bool isResending = false;
-  String? errorMessage;
+  String? localError;
 
   @override
   void initState() {
     super.initState();
-    _devCode = widget.verificationCode;
     remainingSeconds = widget.initialExpiresInSeconds > 0
         ? widget.initialExpiresInSeconds
         : 300;
     startTimer(remainingSeconds);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
   }
 
   void startTimer(int seconds) {
@@ -80,84 +81,57 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
 
   String get enteredCode => controllers.map((c) => c.text.trim()).join();
 
-  void _fillCode(String code) {
-    if (code.length != 6) return;
-    for (int i = 0; i < 6; i++) {
-      controllers[i].text = code[i];
-    }
-    focusNodes.last.requestFocus();
-    setState(() => errorMessage = null);
-  }
-
   Future<void> _verify() async {
     FocusScope.of(context).unfocus();
 
     if (remainingSeconds == 0) {
-      setState(() => errorMessage = 'Verification code expired. Resend code.');
+      setState(() => localError = 'Verification code expired. Resend code.');
       return;
     }
 
     final code = enteredCode;
     if (code.length != 6) {
       setState(
-        () => errorMessage = 'Please enter the 6-digit verification code.',
+        () => localError = 'Please enter the 6-digit verification code.',
       );
       return;
     }
 
-    setState(() {
-      isVerifying = true;
-      errorMessage = null;
-    });
+    setState(() => localError = null);
+    final auth = context.read<AuthProvider>();
 
-    try {
-      if (widget.isPasswordReset) {
-        await ApiService.instance.verifyResetCode(
-          email: widget.email,
-          code: code,
+    if (widget.isPasswordReset) {
+      final ok = await auth.verifyResetCode(email: widget.email, code: code);
+      if (!mounted || !ok) return;
+      timer?.cancel();
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ResetPasswordPage(
+            email: widget.email,
+            code: code,
+          ),
+        ),
+      );
+    } else {
+      final ok = await auth.verifyEmail(email: widget.email, code: code);
+      if (!mounted || !ok) return;
+      timer?.cancel();
+      if (widget.popOnSuccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Email verified successfully!')),
         );
-        timer?.cancel();
-        if (!mounted) return;
+        Navigator.pop(context, true);
+      } else {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => ResetPasswordPage(
-              email: widget.email,
-              code: code,
+            builder: (_) => const ConfirmationPage(
+              mode: ConfirmationMode.emailVerified,
             ),
           ),
         );
-      } else {
-        await ApiService.instance.verifyEmail(
-          email: widget.email,
-          code: code,
-        );
-        timer?.cancel();
-        if (!mounted) return;
-        if (widget.popOnSuccess) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Email verified successfully!')),
-          );
-          Navigator.pop(context, true);
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const ConfirmationPage(
-                mode: ConfirmationMode.emailVerified,
-              ),
-            ),
-          );
-        }
       }
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => errorMessage = 'Verification failed. Please try again.');
-    } finally {
-      if (mounted) setState(() => isVerifying = false);
     }
   }
 
@@ -165,35 +139,28 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
     if (isResending) return;
     setState(() {
       isResending = true;
-      errorMessage = null;
+      localError = null;
     });
 
-    try {
-      final result = await ApiService.instance.resendCode(
-        email: widget.email,
-        purpose: widget.isPasswordReset ? 'reset' : 'verify',
-      );
-      if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final result = await auth.resendCode(
+      email: widget.email,
+      purpose: widget.isPasswordReset ? 'reset' : 'verify',
+    );
+    if (!mounted) return;
 
-      for (final c in controllers) {
-        c.clear();
-      }
-      focusNodes.first.requestFocus();
-      setState(() => _devCode = result.verificationCode ?? '');
-      startTimer(result.expiresInSeconds);
+    setState(() => isResending = false);
+    if (result == null) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result.message)),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => errorMessage = 'Could not resend code. Please try again.');
-    } finally {
-      if (mounted) setState(() => isResending = false);
+    for (final c in controllers) {
+      c.clear();
     }
+    focusNodes.first.requestFocus();
+    startTimer(result.expiresInSeconds);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(result.message)),
+    );
   }
 
   @override
@@ -210,6 +177,10 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final isVerifying = auth.isLoading;
+    final errorMessage = localError ?? auth.errorMessage;
+
     final title =
         widget.isPasswordReset ? 'Verify Reset Code' : 'Email Verification';
     final heading =
@@ -235,9 +206,8 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                   Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
                     ),
                   ),
                 ],
@@ -272,61 +242,51 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                     Text(
                       heading,
                       style: const TextStyle(
-                        fontSize: 22,
+                        fontSize: 23,
                         fontWeight: FontWeight.bold,
-                        fontFamily: 'serif',
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       'Enter the 6-digit verification code sent to ${widget.email}.',
-                      style:
-                          const TextStyle(fontSize: 13, color: Colors.black87),
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        color: Colors.black87,
+                      ),
                     ),
                     const SizedBox(height: 16),
 
-                    // Dev-mode OTP hint banner (since SMTP is not configured in backend)
-                    if (_devCode.length == 6) ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE4F2EF),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFB4DDD5)),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.info_outline, color: teal, size: 18),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Dev mode code: $_devCode',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: teal,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => _fillCode(_devCode),
-                              style: TextButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text('Auto-fill'),
-                            ),
-                          ],
-                        ),
+                    // Genuine Email OTP Info Banner
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
                       ),
-                      const SizedBox(height: 16),
-                    ],
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE4F2EF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFB4DDD5)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.mark_email_read_outlined,
+                              color: teal, size: 19),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'OTP sent to ${widget.email}. Check your inbox or spam folder.',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: teal,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
 
                     if (errorMessage != null) ...[
                       Container(
@@ -342,14 +302,14 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                             const Icon(
                               Icons.error_outline,
                               color: Color(0xFFC62828),
-                              size: 18,
+                              size: 19,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                errorMessage!,
+                                errorMessage,
                                 style: const TextStyle(
-                                  fontSize: 13,
+                                  fontSize: 14,
                                   color: Color(0xFF7F1D1D),
                                 ),
                               ),
@@ -362,8 +322,10 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
 
                     const Text(
                       'Verification Code',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 8),
 
@@ -374,7 +336,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                           child: Padding(
                             padding: EdgeInsets.only(right: index < 5 ? 6 : 0),
                             child: SizedBox(
-                              height: 48,
+                              height: 50,
                               child: TextField(
                                 controller: controllers[index],
                                 focusNode: focusNodes[index],
@@ -385,7 +347,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                                 textAlign: TextAlign.center,
                                 maxLength: 1,
                                 style: const TextStyle(
-                                  fontSize: 19,
+                                  fontSize: 20,
                                   fontWeight: FontWeight.bold,
                                 ),
                                 decoration: InputDecoration(
@@ -424,7 +386,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                       }),
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
 
                     // TIMER AND RESEND CODE
                     Row(
@@ -435,7 +397,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                               ? 'Code expires in $timerText'
                               : 'Code expired',
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13.5,
                             color: Colors.black87,
                           ),
                         ),
@@ -445,7 +407,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                             isResending ? 'Sending...' : 'Resend code',
                             style: TextStyle(
                               color: isResending ? Colors.grey : teal,
-                              fontSize: 12,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -458,7 +420,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                     // VERIFY BUTTON
                     SizedBox(
                       width: double.infinity,
-                      height: 48,
+                      height: 50,
                       child: ElevatedButton(
                         onPressed: isVerifying ? null : _verify,
                         style: ElevatedButton.styleFrom(
@@ -481,7 +443,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                             : Text(
                                 buttonText,
                                 style: const TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 15,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -499,7 +461,10 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                 child: Wrap(
                   alignment: WrapAlignment.center,
                   children: [
-                    const Text('Wrong email? ', style: TextStyle(fontSize: 13)),
+                    const Text(
+                      'Wrong email? ',
+                      style: TextStyle(fontSize: 14.5),
+                    ),
                     GestureDetector(
                       onTap: () {
                         Navigator.pushAndRemoveUntil(
@@ -512,7 +477,7 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
                         'Back to sign in',
                         style: TextStyle(
                           color: teal,
-                          fontSize: 13,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

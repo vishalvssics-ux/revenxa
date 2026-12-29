@@ -239,7 +239,7 @@ class ApiService {
     );
   }
 
-  Future<UserModel> login({
+  Future<LoginResultModel> login({
     required String email,
     required String password,
   }) async {
@@ -253,6 +253,17 @@ class ApiService {
       },
     );
 
+    if (data['requiresVerification'] == true) {
+      return LoginResultModel(
+        requiresVerification: true,
+        email: (data['email'] ?? email.trim()).toString(),
+        message: (data['message'] ??
+                'Please verify your email. A 6-digit OTP has been sent.')
+            .toString(),
+        expiresInSeconds: (data['expiresInSeconds'] as num?)?.toInt() ?? 300,
+      );
+    }
+
     final token = data['token']?.toString();
     if (token != null && token.isNotEmpty) {
       await _saveToken(token);
@@ -262,7 +273,12 @@ class ApiService {
       (data['user'] as Map<String, dynamic>?) ?? const {},
     );
     _currentUser = user;
-    return user;
+    return LoginResultModel(
+      requiresVerification: false,
+      email: user.email,
+      message: (data['message'] ?? 'Signed in successfully').toString(),
+      user: user,
+    );
   }
 
   Future<OtpResponseModel> forgotPassword({required String email}) async {

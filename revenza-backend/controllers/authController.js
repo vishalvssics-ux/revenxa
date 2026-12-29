@@ -7,11 +7,13 @@ const {
   generateOtp,
   hashValue,
 } = require('../utils/helpers');
+const { sendOtpEmail } = require('../utils/mailer');
 
-const otpTtlMs = () => (Number(process.env.OTP_EXPIRES_MINUTES) || 5) * 60 * 1000;
+const otpExpiresMinutes = () => Number(process.env.OTP_EXPIRES_MINUTES) || 5;
+const otpTtlMs = () => otpExpiresMinutes() * 60 * 1000;
 
 // POST /api/auth/register
-// Creates the account and generates a 6-digit email verification code (5 min TTL).
+// Creates the account and emails a genuine 6-digit verification OTP.
 exports.register = asyncHandler(async (req, res) => {
   const { name, email, password, confirmPassword } = req.body;
 
@@ -31,17 +33,30 @@ exports.register = asyncHandler(async (req, res) => {
     name: String(name).trim(),
     email: normalizedEmail,
     password,
+    isEmailVerified: false,
     verificationCode: hashValue(otp),
     verificationCodeExpires: new Date(Date.now() + otpTtlMs()),
   });
 
+  try {
+    await sendOtpEmail({
+      to: normalizedEmail,
+      name: user.name,
+      otp,
+      purpose: 'verify',
+      expiresMinutes: otpExpiresMinutes(),
+    });
+  } catch (err) {
+    // Roll back unverified user creation if sending the verification email fails
+    await User.deleteOne({ _id: user._id });
+    throw err;
+  }
+
   res.status(201).json({
     success: true,
-    message: 'Account created. Enter the 6-digit verification code sent to your email.',
-    token: signToken(user._id),
+    emailSent: true,
+    message: 'Account created. A 6-digit OTP has been sent to your email address.',
     user,
-    // Returned directly because no SMTP service is configured; send via email in production.
-    verificationCode: otp,
     expiresInSeconds: Math.round(otpTtlMs() / 1000),
   });
 });
@@ -104,13 +119,21 @@ exports.resendCode = asyncHandler(async (req, res) => {
   }
   await user.save({ validateBeforeSave: false });
 
+  await sendOtpEmail({
+    to: user.email,
+    name: user.name,
+    otp,
+    purpose: purpose === 'reset' ? 'reset' : 'verify',
+    expiresMinutes: otpExpiresMinutes(),
+  });
+
   res.json({
     success: true,
+    emailSent: true,
     message:
       purpose === 'reset'
-        ? 'A new 6-digit password reset code has been generated.'
-        : 'A new 6-digit verification code has been generated.',
-    verificationCode: otp,
+        ? 'A new 6-digit password reset OTP has been sent to your email.'
+        : 'A new 6-digit verification OTP has been sent to your email.',
     expiresInSeconds: Math.round(otpTtlMs() / 1000),
   });
 });
@@ -125,8 +148,33 @@ exports.login = asyncHandler(async (req, res) => {
   if (!user || !(await user.matchPassword(password)))
     throw new AppError('Invalid email or password', 401);
 
+  if (!user.isEmailVerified) {
+    const otp = generateOtp();
+    user.verificationCode = hashValue(otp);
+    user.verificationCodeExpires = new Date(Date.now() + otpTtlMs());
+    await user.save({ validateBeforeSave: false });
+
+    await sendOtpEmail({
+      to: user.email,
+      name: user.name,
+      otp,
+      purpose: 'verify',
+      expiresMinutes: otpExpiresMinutes(),
+    });
+
+    return res.json({
+      success: true,
+      requiresVerification: true,
+      emailSent: true,
+      email: user.email,
+      expiresInSeconds: Math.round(otpTtlMs() / 1000),
+      message: 'Please verify your email. A 6-digit OTP has been sent to your email address.',
+    });
+  }
+
   res.json({
     success: true,
+    requiresVerification: false,
     message: 'Signed in successfully',
     token: signToken(user._id),
     user,
@@ -146,10 +194,18 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
   user.resetCodeExpires = new Date(Date.now() + otpTtlMs());
   await user.save({ validateBeforeSave: false });
 
+  await sendOtpEmail({
+    to: user.email,
+    name: user.name,
+    otp,
+    purpose: 'reset',
+    expiresMinutes: otpExpiresMinutes(),
+  });
+
   res.json({
     success: true,
-    message: 'Password reset code generated.',
-    verificationCode: otp,
+    emailSent: true,
+    message: 'A 6-digit password reset OTP has been sent to your email.',
     expiresInSeconds: Math.round(otpTtlMs() / 1000),
   });
 });

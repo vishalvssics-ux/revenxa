@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'models/models.dart';
 import 'prediction_result.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
+import 'providers/review_provider.dart';
 
 class ReviewAnalysisHomePage extends StatefulWidget {
   const ReviewAnalysisHomePage({
     super.key,
     this.onBack,
-    this.onAnalysisComplete,
   });
 
   final VoidCallback? onBack;
-  final VoidCallback? onAnalysisComplete;
 
   @override
   State<ReviewAnalysisHomePage> createState() => _ReviewAnalysisHomePageState();
@@ -31,40 +31,14 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
   final TextEditingController _productController = TextEditingController();
   final TextEditingController _reviewController = TextEditingController();
 
-  List<ReviewSampleModel> _samples = const [
-    ReviewSampleModel(
-      label: 'Over-hyped praise',
-      productName: 'Boat Airdopes 141 TWS Earbuds',
-      category: 'Electronics',
-      reviewText:
-          'Best product in the entire universe!! 100% must buy right now amazing quality wow!!! Seller is number one best in market forever.',
-    ),
-    ReviewSampleModel(
-      label: 'Balanced feedback',
-      productName: 'Sony WH-1000XM5 Headphones',
-      category: 'Electronics',
-      reviewText:
-          'Battery backup easily lasts around a day of moderate calls and music. Bass is punchy for the price, though touch controls feel slightly sensitive.',
-    ),
-  ];
-
-  bool _isAnalyzing = false;
-
   @override
   void initState() {
     super.initState();
     _reviewController.addListener(_onReviewChanged);
-    _loadSamples();
-  }
-
-  Future<void> _loadSamples() async {
-    try {
-      final fetched = await ApiService.instance.getSamples();
-      if (!mounted || fetched.isEmpty) return;
-      setState(() => _samples = fetched);
-    } catch (_) {
-      // Keep default fallback samples
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<ReviewProvider>().loadSamples();
+    });
   }
 
   void _onReviewChanged() {
@@ -108,42 +82,37 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
       return;
     }
 
-    setState(() => _isAnalyzing = true);
-    try {
-      final analysis = await ApiService.instance.analyzeReview(
-        productName: productName.isEmpty ? 'Untitled Product' : productName,
-        category: _selectedCategory,
-        reviewText: reviewText,
-      );
-      if (!mounted) return;
-      widget.onAnalysisComplete?.call();
+    final reviewProvider = context.read<ReviewProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final result = await reviewProvider.analyzeReview(
+      productName: productName.isEmpty ? 'Untitled Product' : productName,
+      category: _selectedCategory,
+      reviewText: reviewText,
+      authProvider: authProvider,
+    );
 
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => PredictionResultPage(
-            analysis: analysis,
-            onChanged: widget.onAnalysisComplete,
-            onScanAnother: () {
-              _productController.clear();
-              _reviewController.clear();
-            },
-          ),
+    if (!mounted) return;
+    if (result.error != null || result.analysis == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.error ?? 'Analysis failed. Please try again.'),
         ),
       );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Analysis failed. Please try again.')),
-      );
-    } finally {
-      if (mounted) setState(() => _isAnalyzing = false);
+      return;
     }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PredictionResultPage(
+          analysis: result.analysis!,
+          onScanAnother: () {
+            _productController.clear();
+            _reviewController.clear();
+          },
+        ),
+      ),
+    );
   }
 
   @override
@@ -151,6 +120,10 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
     const primaryTeal = Color(0xFF0E635A);
     const mutedText = Color(0xFF5F6B73);
     const headingText = Color(0xFF131A1F);
+
+    final reviewProvider = context.watch<ReviewProvider>();
+    final samples = reviewProvider.samples;
+    final isAnalyzing = reviewProvider.isAnalyzing;
     final charCount = _reviewController.text.length;
 
     return Scaffold(
@@ -167,7 +140,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
           'Review Analysis',
           style: TextStyle(
             color: headingText,
-            fontSize: 18,
+            fontSize: 19,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -183,7 +156,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
               'NLP v2.4',
               style: TextStyle(
                 color: primaryTeal,
-                fontSize: 11.5,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.3,
               ),
@@ -214,7 +187,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
               const Text(
                 'Enter the product name and paste the review text to check for suspicious language patterns.',
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: 15,
                   color: mutedText,
                   height: 1.45,
                 ),
@@ -225,7 +198,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
               const Text(
                 'Product Name',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w600,
                   color: headingText,
                 ),
@@ -235,16 +208,17 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 controller: _productController,
                 textInputAction: TextInputAction.next,
                 maxLength: 160,
-                style: const TextStyle(fontSize: 14.5, color: headingText),
+                style: const TextStyle(fontSize: 15, color: headingText),
                 decoration: const InputDecoration(
                   hintText: 'Enter product name',
+                  hintStyle: TextStyle(fontSize: 14.5),
                   counterText: '',
                 ),
               ),
               const SizedBox(height: 6),
               const Text(
                 'Saved alongside your analysis result in history',
-                style: TextStyle(fontSize: 12, color: mutedText),
+                style: TextStyle(fontSize: 13.5, color: mutedText),
               ),
               const SizedBox(height: 20),
 
@@ -252,7 +226,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
               const Text(
                 'Category',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w600,
                   color: headingText,
                 ),
@@ -271,7 +245,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                       setState(() => _selectedCategory = category);
                     },
                     labelStyle: TextStyle(
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: isSelected ? Colors.white : mutedText,
                     ),
@@ -297,7 +271,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                   const Text(
                     'Review Text',
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w600,
                       color: headingText,
                     ),
@@ -310,7 +284,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                       child: Text(
                         'Clear text',
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
                           color: primaryTeal,
                         ),
@@ -326,12 +300,13 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 minLines: 5,
                 maxLength: 5000,
                 style: const TextStyle(
-                  fontSize: 14,
+                  fontSize: 15,
                   color: headingText,
                   height: 1.45,
                 ),
                 decoration: const InputDecoration(
                   hintText: 'Paste or type a product review here...',
+                  hintStyle: TextStyle(fontSize: 14.5),
                   alignLabelWithHint: true,
                   counterText: '',
                 ),
@@ -343,7 +318,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                   const Expanded(
                     child: Text(
                       'NLP scans phrasing, sentiment spikes, and repetition',
-                      style: TextStyle(fontSize: 12, color: mutedText),
+                      style: TextStyle(fontSize: 13.5, color: mutedText),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -351,16 +326,16 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                     '$charCount / 5000\nchars',
                     textAlign: TextAlign.right,
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 13,
                       color: mutedText,
-                      height: 1.2,
+                      height: 1.25,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 18),
 
-              // Sample Review Card
+              // Sample Review Card (loaded from API)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
@@ -374,24 +349,65 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                     const Text(
                       'Try a sample review',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 14,
                         color: mutedText,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _samples
-                          .map(
-                            (sample) => _SamplePillButton(
-                              label: sample.label,
-                              onTap: () => _applySample(sample),
+                    if (reviewProvider.isSamplesLoading && samples.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: primaryTeal,
+                          ),
+                        ),
+                      )
+                    else if (samples.isEmpty)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              reviewProvider.samplesError ??
+                                  'No sample reviews available from server.',
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: mutedText,
+                              ),
                             ),
-                          )
-                          .toList(),
-                    ),
+                          ),
+                          TextButton(
+                            onPressed: () => context
+                                .read<ReviewProvider>()
+                                .loadSamples(force: true),
+                            child: const Text(
+                              'Retry',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: primaryTeal,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: samples
+                            .map(
+                              (sample) => _SamplePillButton(
+                                label: sample.label,
+                                onTap: () => _applySample(sample),
+                              ),
+                            )
+                            .toList(),
+                      ),
                   ],
                 ),
               ),
@@ -402,7 +418,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.icon(
-                  onPressed: _isAnalyzing ? null : _analyzeReview,
+                  onPressed: isAnalyzing ? null : _analyzeReview,
                   style: FilledButton.styleFrom(
                     backgroundColor: primaryTeal,
                     foregroundColor: Colors.white,
@@ -410,7 +426,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                       borderRadius: BorderRadius.circular(26),
                     ),
                   ),
-                  icon: _isAnalyzing
+                  icon: isAnalyzing
                       ? const SizedBox(
                           width: 18,
                           height: 18,
@@ -421,9 +437,9 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                         )
                       : const Icon(Icons.psychology_outlined, size: 20),
                   label: Text(
-                    _isAnalyzing ? 'Analyzing...' : 'Analyze Review',
+                    isAnalyzing ? 'Analyzing...' : 'Analyze Review',
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -434,7 +450,7 @@ class _ReviewAnalysisHomePageState extends State<ReviewAnalysisHomePage> {
                 child: Text(
                   'Results show likelihood scores, not absolute proof.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: mutedText),
+                  style: TextStyle(fontSize: 13.5, color: mutedText),
                 ),
               ),
             ],
@@ -462,7 +478,7 @@ class _SamplePillButton extends StatelessWidget {
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF2B353B),
         side: const BorderSide(color: Color(0xFFD7DEE2)),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: RoundedRectangleBorder(
@@ -472,7 +488,7 @@ class _SamplePillButton extends StatelessWidget {
       child: Text(
         label,
         style: const TextStyle(
-          fontSize: 12.5,
+          fontSize: 13.5,
           fontWeight: FontWeight.w600,
         ),
       ),

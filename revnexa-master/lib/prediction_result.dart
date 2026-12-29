@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import 'models/models.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
+import 'providers/review_provider.dart';
 
 class PredictionResultPage extends StatefulWidget {
   const PredictionResultPage({
@@ -10,13 +12,11 @@ class PredictionResultPage extends StatefulWidget {
     required this.analysis,
     this.fetchLatest = false,
     this.onScanAnother,
-    this.onChanged,
   });
 
   final ReviewAnalysisModel analysis;
   final bool fetchLatest;
   final VoidCallback? onScanAnother;
-  final VoidCallback? onChanged;
 
   @override
   State<PredictionResultPage> createState() => _PredictionResultPageState();
@@ -33,51 +33,54 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
     super.initState();
     _analysis = widget.analysis;
     if (widget.fetchLatest && _analysis.id.isNotEmpty) {
-      _refreshDetails();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshDetails();
+      });
     }
   }
 
   Future<void> _refreshDetails() async {
     setState(() => _isRefreshing = true);
-    try {
-      final latest = await ApiService.instance.getReviewById(_analysis.id);
-      if (!mounted) return;
-      setState(() => _analysis = latest);
-    } catch (_) {
-      // Keep showing initial analysis if refresh fails
-    } finally {
-      if (mounted) setState(() => _isRefreshing = false);
-    }
+    final latest =
+        await context.read<ReviewProvider>().getReviewById(_analysis.id);
+    if (!mounted) return;
+    setState(() {
+      if (latest != null) _analysis = latest;
+      _isRefreshing = false;
+    });
   }
 
   Future<void> _toggleSave() async {
     if (_analysis.id.isEmpty || _isSaving) return;
     setState(() => _isSaving = true);
-    try {
-      final updated = await ApiService.instance.toggleSaveReview(
-        _analysis.id,
-        isSaved: !_analysis.isSaved,
-      );
-      if (!mounted) return;
-      setState(() => _analysis = updated);
-      widget.onChanged?.call();
+
+    final result = await context.read<ReviewProvider>().toggleSaveReview(
+          _analysis.id,
+          isSaved: !_analysis.isSaved,
+        );
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    if (result.error != null || result.analysis == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            updated.isSaved
-                ? 'Saved analysis to history.'
-                : 'Removed from saved history.',
-          ),
+          content: Text(result.error ?? 'Could not update saved state.'),
         ),
       );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
+      return;
     }
+
+    setState(() => _analysis = result.analysis!);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.analysis!.isSaved
+              ? 'Saved analysis to history.'
+              : 'Removed from saved history.',
+        ),
+      ),
+    );
   }
 
   Future<void> _confirmDelete() async {
@@ -107,22 +110,22 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
     if (confirmed != true || !mounted) return;
 
     setState(() => _isDeleting = true);
-    try {
-      await ApiService.instance.deleteReview(_analysis.id);
-      if (!mounted) return;
-      widget.onChanged?.call();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Review analysis deleted.')),
-      );
-      Navigator.pop(context, true);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
-    } finally {
-      if (mounted) setState(() => _isDeleting = false);
+    final err = await context.read<ReviewProvider>().deleteReview(
+          _analysis.id,
+          authProvider: context.read<AuthProvider>(),
+        );
+    if (!mounted) return;
+    setState(() => _isDeleting = false);
+
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
     }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Review analysis deleted.')),
+    );
+    Navigator.pop(context, true);
   }
 
   void _handleScanAnother() {
@@ -198,7 +201,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
           'Prediction Result',
           style: TextStyle(
             color: headingText,
-            fontSize: 18,
+            fontSize: 19,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -222,7 +225,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
               shape: BoxShape.circle,
             ),
             child: IconButton(
-              icon: const Icon(Icons.share_outlined, size: 18, color: headingText),
+              icon: const Icon(Icons.share_outlined, size: 19, color: headingText),
               onPressed: _handleShare,
               tooltip: 'Copy summary',
             ),
@@ -255,7 +258,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     Text(
                       _analysis.alertTitle,
                       style: const TextStyle(
-                        fontSize: 15,
+                        fontSize: 16,
                         fontWeight: FontWeight.w700,
                         color: headingText,
                       ),
@@ -266,14 +269,14 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
-                          child: Icon(style.icon, size: 18, color: style.accent),
+                          child: Icon(style.icon, size: 19, color: style.accent),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             _analysis.alertMessage,
                             style: const TextStyle(
-                              fontSize: 13.5,
+                              fontSize: 14.5,
                               color: Color(0xFF2A3136),
                               height: 1.45,
                             ),
@@ -314,12 +317,12 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.shield_outlined,
-                                  size: 14, color: style.accent),
+                                  size: 15, color: style.accent),
                               const SizedBox(width: 5),
                               Text(
                                 _analysis.statusLabel,
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w700,
                                   color: style.accent,
                                 ),
@@ -330,7 +333,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                         Text(
                           _analysis.timestampLabel,
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             color: mutedText,
                             fontWeight: FontWeight.w500,
                           ),
@@ -375,7 +378,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     Text(
                       _analysis.explanation,
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 14.5,
                         color: mutedText,
                         height: 1.45,
                       ),
@@ -400,7 +403,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     Text(
                       'Product • ${_analysis.category}',
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13.5,
                         color: mutedText,
                         fontWeight: FontWeight.w500,
                       ),
@@ -409,7 +412,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                     Text(
                       _analysis.productName,
                       style: const TextStyle(
-                        fontSize: 16.5,
+                        fontSize: 17,
                         fontWeight: FontWeight.w700,
                         color: headingText,
                       ),
@@ -438,7 +441,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
               const Text(
                 'Detected NLP Signals',
                 style: TextStyle(
-                  fontSize: 16.5,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
                   color: headingText,
                 ),
@@ -455,7 +458,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                   ),
                   child: const Text(
                     'No suspicious signals detected in this review.',
-                    style: TextStyle(fontSize: 13.5, color: mutedText),
+                    style: TextStyle(fontSize: 14.5, color: mutedText),
                   ),
                 )
               else
@@ -500,7 +503,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                         ? 'Saved to History (Tap to unsave)'
                         : 'Save to History',
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -525,7 +528,7 @@ class _PredictionResultPageState extends State<PredictionResultPage> {
                   child: const Text(
                     'Scan Another Review',
                     style: TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -554,17 +557,17 @@ class _HighlightedReviewText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const baseStyle = TextStyle(
-      fontSize: 13.5,
-      color: Color(0xFF252D32),
-      height: 1.5,
-    );
+    final baseStyle = DefaultTextStyle.of(context).style.copyWith(
+          fontSize: 14.5,
+          color: const Color(0xFF252D32),
+          height: 1.5,
+        );
 
     final lowerText = text.toLowerCase();
     final lowerHighlights =
         highlights.where((h) => h.isNotEmpty).map((h) => h.toLowerCase()).toList();
 
-    final spans = <InlineSpan>[const TextSpan(text: '"', style: baseStyle)];
+    final spans = <InlineSpan>[TextSpan(text: '"', style: baseStyle)];
 
     int index = 0;
     while (index < text.length) {
@@ -593,7 +596,7 @@ class _HighlightedReviewText extends StatelessWidget {
       }
     }
 
-    spans.add(const TextSpan(text: '"', style: baseStyle));
+    spans.add(TextSpan(text: '"', style: baseStyle));
 
     return RichText(text: TextSpan(children: spans));
   }
@@ -633,7 +636,7 @@ class _SignalCard extends StatelessWidget {
                 Text(
                   signal.title,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF131A1F),
                   ),
@@ -642,7 +645,7 @@ class _SignalCard extends StatelessWidget {
                 Text(
                   signal.subtitle,
                   style: const TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 14.5,
                     color: Color(0xFF5F6B73),
                     height: 1.4,
                   ),
@@ -654,7 +657,7 @@ class _SignalCard extends StatelessWidget {
           Text(
             signal.severityLabel,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 13.5,
               fontWeight: FontWeight.w700,
               color: severityColor,
             ),

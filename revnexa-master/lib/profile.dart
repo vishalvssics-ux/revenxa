@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'email_verification.dart';
 import 'login.dart';
-import 'models/models.dart';
+import 'providers/auth_provider.dart';
+import 'providers/review_provider.dart';
 import 'services/api_service.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -10,12 +12,10 @@ class ProfilePage extends StatefulWidget {
     super.key,
     this.initialNavIndex = 3,
     this.onNavigateTab,
-    this.onUserUpdated,
   });
 
   final int initialNavIndex;
   final ValueChanged<int>? onNavigateTab;
-  final ValueChanged<UserModel>? onUserUpdated;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -32,20 +32,15 @@ class _ProfilePageState extends State<ProfilePage> {
   late final TextEditingController _nameController;
   late final TextEditingController _emailController;
 
-  UserModel? _user;
-  int _totalScans = 0;
-  bool _isLoading = true;
-  bool _isSavingProfile = false;
-  bool _isUpdatingPref = false;
-  bool _isDeletingAccount = false;
-
   @override
   void initState() {
     super.initState();
-    _user = ApiService.instance.currentUser;
-    _nameController = TextEditingController(text: _user?.name ?? '');
-    _emailController = TextEditingController(text: _user?.email ?? '');
-    _loadProfile();
+    final user = context.read<AuthProvider>().user;
+    _nameController = TextEditingController(text: user?.name ?? '');
+    _emailController = TextEditingController(text: user?.email ?? '');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadProfile();
+    });
   }
 
   @override
@@ -56,24 +51,15 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _loadProfile() async {
-    try {
-      final result = await ApiService.instance.getProfile();
-      if (!mounted) return;
-      setState(() {
-        _user = result.user;
-        _totalScans = result.totalScans;
-        _nameController.text = result.user.name;
-        _emailController.text = result.user.email;
-        _isLoading = false;
-      });
-      widget.onUserUpdated?.call(result.user);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+    final auth = context.read<AuthProvider>();
+    final err = await auth.loadProfile();
+    if (!mounted) return;
+    if (auth.user != null) {
+      _nameController.text = auth.user!.name;
+      _emailController.text = auth.user!.email;
+    }
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
   }
 
@@ -91,82 +77,56 @@ class _ProfilePageState extends State<ProfilePage> {
       return;
     }
 
-    setState(() => _isSavingProfile = true);
-    try {
-      final updated = await ApiService.instance.updateProfile(
-        name: updatedName,
-        email: updatedEmail,
-      );
-      if (!mounted) return;
-      setState(() => _user = updated);
-      widget.onUserUpdated?.call(updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile changes saved.')),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      if (mounted) setState(() => _isSavingProfile = false);
+    final err = await context.read<AuthProvider>().updateProfile(
+          name: updatedName,
+          email: updatedEmail,
+        );
+    if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Profile changes saved.')),
+    );
   }
 
   Future<void> _toggleAlerts(bool value) async {
-    final previous = _user?.suspiciousAlertsEnabled ?? true;
-    if (_user != null) {
-      setState(() => _user = _user!.copyWith(suspiciousAlertsEnabled: value));
-    }
-    setState(() => _isUpdatingPref = true);
-    try {
-      final updated = await ApiService.instance.updatePreferences(
-        suspiciousAlertsEnabled: value,
-      );
-      if (!mounted) return;
-      setState(() => _user = updated);
-      widget.onUserUpdated?.call(updated);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (_user != null) {
-        setState(
-          () => _user = _user!.copyWith(suspiciousAlertsEnabled: previous),
+    final err = await context.read<AuthProvider>().updatePreferences(
+          suspiciousAlertsEnabled: value,
         );
-      }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      if (mounted) setState(() => _isUpdatingPref = false);
-    }
+    if (!mounted || err == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
   }
 
   Future<void> _verifyEmailNow() async {
-    final email = _user?.email;
+    final auth = context.read<AuthProvider>();
+    final email = auth.user?.email;
     if (email == null || email.isEmpty) return;
 
-    try {
-      final otp = await ApiService.instance.resendCode(
-        email: email,
-        purpose: 'verify',
-      );
-      if (!mounted) return;
-      final verified = await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmailVerificationPage(
-            email: email,
-            verificationCode: otp.verificationCode ?? '',
-            initialExpiresInSeconds: otp.expiresInSeconds,
-            popOnSuccess: true,
-          ),
-        ),
-      );
-      if (verified == true) {
-        await _loadProfile();
+    final otp = await auth.resendCode(email: email, purpose: 'verify');
+    if (!mounted) return;
+    if (otp == null) {
+      if (auth.errorMessage != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(auth.errorMessage!)));
       }
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+
+    final verified = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EmailVerificationPage(
+          email: email,
+          verificationCode: otp.verificationCode ?? '',
+          initialExpiresInSeconds: otp.expiresInSeconds,
+          popOnSuccess: true,
+        ),
+      ),
+    );
+    if (verified == true) {
+      await _loadProfile();
     }
   }
 
@@ -205,7 +165,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 const SizedBox(height: 10),
                 Text(
                   dialogError!,
-                  style: const TextStyle(color: _alertRed, fontSize: 12.5),
+                  style: const TextStyle(color: _alertRed, fontSize: 13.5),
                 ),
               ],
             ],
@@ -240,10 +200,13 @@ class _ProfilePageState extends State<ProfilePage> {
                         dialogError = null;
                       });
                       try {
-                        final msg = await ApiService.instance.changePassword(
-                          currentPassword: cur,
-                          newPassword: next,
-                        );
+                        final msg = await this
+                            .context
+                            .read<AuthProvider>()
+                            .changePassword(
+                              currentPassword: cur,
+                              newPassword: next,
+                            );
                         if (!dialogContext.mounted) return;
                         Navigator.of(dialogContext).pop();
                         if (!mounted) return;
@@ -295,9 +258,12 @@ class _ProfilePageState extends State<ProfilePage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
-    await ApiService.instance.logout();
+    final auth = context.read<AuthProvider>();
+    final reviews = context.read<ReviewProvider>();
+    await auth.logout();
+    reviews.clear();
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
       context,
@@ -329,30 +295,32 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     if (confirmed != true || !mounted) return;
 
-    setState(() => _isDeletingAccount = true);
-    try {
-      await ApiService.instance.deleteAccount();
-      if (!mounted) return;
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (_) => false,
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _isDeletingAccount = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+    final auth = context.read<AuthProvider>();
+    final reviews = context.read<ReviewProvider>();
+    final err = await auth.deleteAccount();
+    if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
     }
+
+    reviews.clear();
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (_) => false,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final displayName = _user?.name ?? 'User';
-    final displayEmail = _user?.email ?? '';
-    final initials = _user?.initials ?? 'U';
-    final isVerified = _user?.isEmailVerified == true;
-    final alertsEnabled = _user?.suspiciousAlertsEnabled ?? true;
+    final auth = context.watch<AuthProvider>();
+    final user = auth.user;
+    final displayName = user?.name ?? 'User';
+    final displayEmail = user?.email ?? '';
+    final initials = auth.initials;
+    final isVerified = user?.isEmailVerified == true;
+    final alertsEnabled = user?.suspiciousAlertsEnabled ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -363,8 +331,8 @@ class _ProfilePageState extends State<ProfilePage> {
         title: Row(
           children: [
             Container(
-              width: 34,
-              height: 34,
+              width: 36,
+              height: 36,
               decoration: const BoxDecoration(
                 color: _primaryTeal,
                 shape: BoxShape.circle,
@@ -372,7 +340,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: const Icon(
                 Icons.verified_user_outlined,
                 color: Colors.white,
-                size: 18,
+                size: 19,
               ),
             ),
             const SizedBox(width: 10),
@@ -383,7 +351,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 Text(
                   'Revnexa',
                   style: TextStyle(
-                    fontSize: 16.5,
+                    fontSize: 17,
                     fontWeight: FontWeight.w700,
                     color: _headingText,
                     height: 1.15,
@@ -392,7 +360,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 Text(
                   'Review Trust AI',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12.5,
                     color: _mutedText,
                     fontWeight: FontWeight.w500,
                     height: 1.2,
@@ -414,7 +382,7 @@ class _ProfilePageState extends State<ProfilePage> {
             child: Text(
               initials,
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: _headingText,
               ),
@@ -449,14 +417,14 @@ class _ProfilePageState extends State<ProfilePage> {
                 const Text(
                   'Manage your personal details, alert preferences, and account security.',
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 15,
                     color: _mutedText,
                     height: 1.4,
                   ),
                 ),
                 const SizedBox(height: 18),
 
-                if (_isLoading && _user == null)
+                if (auth.isProfileLoading && user == null)
                   const Center(
                     child: Padding(
                       padding: EdgeInsets.all(32),
@@ -500,7 +468,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               Text(
                                 displayName,
                                 style: const TextStyle(
-                                  fontSize: 16.5,
+                                  fontSize: 17,
                                   fontWeight: FontWeight.w700,
                                   color: _headingText,
                                 ),
@@ -509,7 +477,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               Text(
                                 displayEmail,
                                 style: const TextStyle(
-                                  fontSize: 13.5,
+                                  fontSize: 14.5,
                                   color: _mutedText,
                                 ),
                               ),
@@ -537,7 +505,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                           isVerified
                                               ? Icons.verified_outlined
                                               : Icons.pending_outlined,
-                                          size: 14,
+                                          size: 15,
                                           color: isVerified
                                               ? _primaryTeal
                                               : const Color(0xFFB7791F),
@@ -548,7 +516,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                               ? 'Verified Email'
                                               : 'Email Unverified',
                                           style: TextStyle(
-                                            fontSize: 11.5,
+                                            fontSize: 13,
                                             fontWeight: FontWeight.w700,
                                             color: isVerified
                                                 ? _primaryTeal
@@ -559,9 +527,9 @@ class _ProfilePageState extends State<ProfilePage> {
                                     ),
                                   ),
                                   Text(
-                                    '$_totalScans scans',
+                                    '${auth.totalScans} scans',
                                     style: const TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
                                       color: _mutedText,
                                     ),
@@ -581,7 +549,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   child: const Text(
                                     'Verify email now',
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 13.5,
                                       fontWeight: FontWeight.w700,
                                       color: _primaryTeal,
                                     ),
@@ -611,7 +579,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         const Text(
                           'Personal Information',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: 18.5,
                             fontWeight: FontWeight.w700,
                             color: _headingText,
                           ),
@@ -620,7 +588,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         const Text(
                           'Full Name',
                           style: TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w600,
                             color: _headingText,
                           ),
@@ -630,7 +598,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           controller: _nameController,
                           textInputAction: TextInputAction.next,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             color: _headingText,
                           ),
                           decoration: const InputDecoration(),
@@ -639,7 +607,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         const Text(
                           'Email Address',
                           style: TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w600,
                             color: _headingText,
                           ),
@@ -650,7 +618,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           keyboardType: TextInputType.emailAddress,
                           textInputAction: TextInputAction.done,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             color: _headingText,
                           ),
                           decoration: const InputDecoration(
@@ -666,7 +634,8 @@ class _ProfilePageState extends State<ProfilePage> {
                           width: double.infinity,
                           height: 48,
                           child: FilledButton(
-                            onPressed: _isSavingProfile ? null : _saveChanges,
+                            onPressed:
+                                auth.isSavingProfile ? null : _saveChanges,
                             style: FilledButton.styleFrom(
                               backgroundColor: _primaryTeal,
                               foregroundColor: Colors.white,
@@ -674,7 +643,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                 borderRadius: BorderRadius.circular(24),
                               ),
                             ),
-                            child: _isSavingProfile
+                            child: auth.isSavingProfile
                                 ? const SizedBox(
                                     width: 18,
                                     height: 18,
@@ -686,7 +655,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                 : const Text(
                                     'Save Changes',
                                     style: TextStyle(
-                                      fontSize: 14.5,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -712,7 +681,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         const Text(
                           'Preferences & Security',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: 18.5,
                             fontWeight: FontWeight.w700,
                             color: _headingText,
                           ),
@@ -728,7 +697,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   Text(
                                     'Suspicious Review Alerts',
                                     style: TextStyle(
-                                      fontSize: 15,
+                                      fontSize: 15.5,
                                       fontWeight: FontWeight.w700,
                                       color: _headingText,
                                     ),
@@ -737,7 +706,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   Text(
                                     'Highlight repetitive or promotional text',
                                     style: TextStyle(
-                                      fontSize: 13.5,
+                                      fontSize: 14.5,
                                       color: _mutedText,
                                       height: 1.35,
                                     ),
@@ -749,7 +718,8 @@ class _ProfilePageState extends State<ProfilePage> {
                             Switch(
                               value: alertsEnabled,
                               activeTrackColor: _primaryTeal,
-                              onChanged: _isUpdatingPref ? null : _toggleAlerts,
+                              onChanged:
+                                  auth.isUpdatingPref ? null : _toggleAlerts,
                             ),
                           ],
                         ),
@@ -772,7 +742,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   child: Text(
                                     'Change Password',
                                     style: TextStyle(
-                                      fontSize: 14.5,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                       color: _headingText,
                                     ),
@@ -789,8 +759,9 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                         const Divider(height: 1, color: Color(0xFFECEFF1)),
                         InkWell(
-                          onTap:
-                              _isDeletingAccount ? null : _confirmDeleteAccount,
+                          onTap: auth.isDeletingAccount
+                              ? null
+                              : _confirmDeleteAccount,
                           borderRadius: BorderRadius.circular(10),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -804,11 +775,11 @@ class _ProfilePageState extends State<ProfilePage> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Text(
-                                    _isDeletingAccount
+                                    auth.isDeletingAccount
                                         ? 'Deleting Account...'
                                         : 'Delete Account',
                                     style: const TextStyle(
-                                      fontSize: 14.5,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                       color: _alertRed,
                                     ),
@@ -842,11 +813,11 @@ class _ProfilePageState extends State<ProfilePage> {
                           borderRadius: BorderRadius.circular(25),
                         ),
                       ),
-                      icon: const Icon(Icons.logout, size: 18),
+                      icon: const Icon(Icons.logout, size: 19),
                       label: const Text(
                         'Sign Out',
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: 15,
                           fontWeight: FontWeight.w600,
                         ),
                       ),

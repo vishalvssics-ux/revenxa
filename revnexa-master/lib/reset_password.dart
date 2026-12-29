@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'confirmation.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
 
 class ResetPasswordPage extends StatefulWidget {
   const ResetPasswordPage({
@@ -26,8 +27,14 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
 
   bool _newVisible = false;
   bool _confirmVisible = false;
-  bool _isLoading = false;
-  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
+  }
 
   @override
   void dispose() {
@@ -40,40 +47,31 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    final auth = context.read<AuthProvider>();
+    final msg = await auth.resetPassword(
+      email: widget.email,
+      code: widget.code,
+      newPassword: _newPasswordController.text,
+      confirmPassword: _confirmPasswordController.text,
+    );
+    if (!mounted || msg == null) return;
 
-    try {
-      await ApiService.instance.resetPassword(
-        email: widget.email,
-        code: widget.code,
-        newPassword: _newPasswordController.text,
-        confirmPassword: _confirmPasswordController.text,
-      );
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => const ConfirmationPage(
-            mode: ConfirmationMode.passwordReset,
-          ),
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ConfirmationPage(
+          mode: ConfirmationMode.passwordReset,
         ),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _errorMessage = 'Password reset failed. Try again.');
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final isLoading = auth.isLoading;
+    final errorMessage = auth.errorMessage;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5FAF8),
       body: SafeArea(
@@ -91,9 +89,8 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                   const Text(
                     'New Password',
                     style: TextStyle(
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
                     ),
                   ),
                 ],
@@ -111,21 +108,20 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                       const Text(
                         'Create a new password',
                         style: TextStyle(
-                          fontSize: 22,
+                          fontSize: 23,
                           fontWeight: FontWeight.bold,
-                          fontFamily: 'serif',
                         ),
                       ),
                       const SizedBox(height: 6),
                       Text(
                         'Choose a strong password (at least 8 characters) for ${widget.email}.',
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 14.5,
                           color: Colors.black87,
                         ),
                       ),
                       const SizedBox(height: 18),
-                      if (_errorMessage != null) ...[
+                      if (errorMessage != null) ...[
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(12),
@@ -135,9 +131,9 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                             border: Border.all(color: const Color(0xFFF5C2C0)),
                           ),
                           child: Text(
-                            _errorMessage!,
+                            errorMessage,
                             style: const TextStyle(
-                              fontSize: 13,
+                              fontSize: 14,
                               color: Color(0xFF7F1D1D),
                             ),
                           ),
@@ -146,15 +142,20 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                       ],
                       const Text(
                         'New Password',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: _newPasswordController,
                         obscureText: !_newVisible,
                         textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 15),
                         decoration: InputDecoration(
                           hintText: 'At least 8 characters',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.lock_outline),
                           suffixIcon: IconButton(
                             icon: Icon(
@@ -176,17 +177,22 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                       const SizedBox(height: 15),
                       const Text(
                         'Confirm Password',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: _confirmPasswordController,
                         obscureText: !_confirmVisible,
                         textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontSize: 15),
                         onFieldSubmitted: (_) =>
-                            _isLoading ? null : _resetPassword(),
+                            isLoading ? null : _resetPassword(),
                         decoration: InputDecoration(
                           hintText: 'Re-enter your new password',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.lock_clock_outlined),
                           suffixIcon: IconButton(
                             icon: Icon(
@@ -209,9 +215,9 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                       const SizedBox(height: 22),
                       SizedBox(
                         width: double.infinity,
-                        height: 48,
+                        height: 50,
                         child: ElevatedButton(
-                          onPressed: _isLoading ? null : _resetPassword,
+                          onPressed: isLoading ? null : _resetPassword,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: _teal,
                             foregroundColor: Colors.white,
@@ -220,7 +226,7 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                               borderRadius: BorderRadius.circular(30),
                             ),
                           ),
-                          child: _isLoading
+                          child: isLoading
                               ? const SizedBox(
                                   height: 20,
                                   width: 20,
@@ -232,7 +238,7 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                               : const Text(
                                   'Reset Password',
                                   style: TextStyle(
-                                    fontSize: 14,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),

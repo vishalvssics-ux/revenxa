@@ -299,3 +299,19 @@ class OtpResponseModel {
   final int expiresInSeconds;
   final UserModel? user;
 }
+
+class LoginResultModel {
+  const LoginResultModel({
+    required this.requiresVerification,
+    required this.email,
+    required this.message,
+    this.expiresInSeconds = 300,
+    this.user,
+  });
+
+  final bool requiresVerification;
+  final String email;
+  final String message;
+  final int expiresInSeconds;
+  final UserModel? user;
+}

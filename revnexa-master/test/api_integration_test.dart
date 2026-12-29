@@ -42,9 +42,10 @@ void main() {
       await api.logout();
       expect(api.isAuthenticated, isFalse);
       final loggedIn = await api.login(email: email, password: 'Password123');
+      expect(loggedIn.requiresVerification, isFalse);
       expect(loggedIn.email, email);
       final me = await api.getMe();
-      expect(me.id, loggedIn.id);
+      expect(me.id, loggedIn.user?.id);
 
       // 4. Analyze Fake / Genuine / Suspicious
       final fake = await api.analyzeReview(

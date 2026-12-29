@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'email_verification.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -18,12 +19,18 @@ class _RegisterPageState extends State<RegisterPage> {
 
   bool passwordVisible = false;
   bool confirmPasswordVisible = false;
-  bool isLoading = false;
-  String? errorMessage;
 
   final formKey = GlobalKey<FormState>();
 
   final Color teal = const Color(0xFF006D67);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
+  }
 
   @override
   void dispose() {
@@ -38,43 +45,33 @@ class _RegisterPageState extends State<RegisterPage> {
     FocusScope.of(context).unfocus();
     if (!formKey.currentState!.validate()) return;
 
-    setState(() {
-      isLoading = true;
-      errorMessage = null;
-    });
+    final auth = context.read<AuthProvider>();
+    final result = await auth.register(
+      name: nameController.text,
+      email: emailController.text,
+      password: passwordController.text,
+      confirmPassword: confirmPasswordController.text,
+    );
+    if (!mounted || result == null) return;
 
-    try {
-      final result = await ApiService.instance.register(
-        name: nameController.text,
-        email: emailController.text,
-        password: passwordController.text,
-        confirmPassword: confirmPasswordController.text,
-      );
-      if (!mounted) return;
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmailVerificationPage(
-            email: emailController.text.trim(),
-            verificationCode: result.verificationCode ?? '',
-            initialExpiresInSeconds: result.expiresInSeconds,
-          ),
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EmailVerificationPage(
+          email: emailController.text.trim(),
+          verificationCode: result.verificationCode ?? '',
+          initialExpiresInSeconds: result.expiresInSeconds,
         ),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => errorMessage = 'Registration failed. Please try again.');
-    } finally {
-      if (mounted) setState(() => isLoading = false);
-    }
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final isLoading = auth.isLoading;
+    final errorMessage = auth.errorMessage;
+
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -117,7 +114,7 @@ class _RegisterPageState extends State<RegisterPage> {
                       const SizedBox(height: 8),
                       const Text(
                         'Create your account to save review checks and receive suspicious pattern alerts.',
-                        style: TextStyle(fontSize: 14),
+                        style: TextStyle(fontSize: 15),
                       ),
                       const SizedBox(height: 18),
 
@@ -135,14 +132,14 @@ class _RegisterPageState extends State<RegisterPage> {
                               const Icon(
                                 Icons.error_outline,
                                 color: Color(0xFFC62828),
-                                size: 18,
+                                size: 19,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  errorMessage!,
+                                  errorMessage,
                                   style: const TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 14,
                                     color: Color(0xFF7F1D1D),
                                   ),
                                 ),
@@ -156,14 +153,19 @@ class _RegisterPageState extends State<RegisterPage> {
                       // FULL NAME
                       const Text(
                         'Full Name',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: nameController,
                         textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 15),
                         decoration: InputDecoration(
                           hintText: 'Enter your full name',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.person_outline),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -182,15 +184,20 @@ class _RegisterPageState extends State<RegisterPage> {
                       // EMAIL
                       const Text(
                         'Email',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: emailController,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 15),
                         decoration: InputDecoration(
                           hintText: 'Enter your email',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.mail_outline),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -213,15 +220,20 @@ class _RegisterPageState extends State<RegisterPage> {
                       // PASSWORD
                       const Text(
                         'Password',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: passwordController,
                         obscureText: !passwordVisible,
                         textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 15),
                         decoration: InputDecoration(
                           hintText: 'At least 8 characters',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.lock_outline),
                           suffixIcon: IconButton(
                             icon: Icon(
@@ -255,16 +267,21 @@ class _RegisterPageState extends State<RegisterPage> {
                       // CONFIRM PASSWORD
                       const Text(
                         'Confirm Password',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 7),
                       TextFormField(
                         controller: confirmPasswordController,
                         obscureText: !confirmPasswordVisible,
                         textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontSize: 15),
                         onFieldSubmitted: (_) => isLoading ? null : _register(),
                         decoration: InputDecoration(
                           hintText: 'Re-enter your password',
+                          hintStyle: const TextStyle(fontSize: 14.5),
                           prefixIcon: const Icon(Icons.lock_clock_outlined),
                           suffixIcon: IconButton(
                             icon: Icon(
@@ -297,7 +314,7 @@ class _RegisterPageState extends State<RegisterPage> {
                       const SizedBox(height: 10),
                       const Text(
                         'We will send a 6-digit verification code to your email.',
-                        style: TextStyle(fontSize: 13, color: Colors.black54),
+                        style: TextStyle(fontSize: 14, color: Colors.black54),
                       ),
                       const SizedBox(height: 20),
 
@@ -327,7 +344,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                   'Register',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    fontSize: 15,
+                                    fontSize: 16,
                                   ),
                                 ),
                         ),
@@ -344,12 +361,16 @@ class _RegisterPageState extends State<RegisterPage> {
               child: Wrap(
                 alignment: WrapAlignment.center,
                 children: [
-                  const Text('Already have an account? '),
+                  const Text(
+                    'Already have an account? ',
+                    style: TextStyle(fontSize: 14.5),
+                  ),
                   GestureDetector(
                     onTap: () => Navigator.pop(context),
                     child: Text(
                       'Sign in',
                       style: TextStyle(
+                        fontSize: 14.5,
                         color: teal,
                         fontWeight: FontWeight.bold,
                       ),

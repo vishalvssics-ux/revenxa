@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'email_verification.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
 
 class ForgotPasswordPage extends StatefulWidget {
   const ForgotPasswordPage({super.key});
@@ -15,8 +16,13 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   final formKey = GlobalKey<FormState>();
   final Color teal = const Color(0xFF006D67);
 
-  bool isLoading = false;
-  String? errorMessage;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
+  }
 
   @override
   void dispose() {
@@ -28,43 +34,28 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     FocusScope.of(context).unfocus();
     if (!formKey.currentState!.validate()) return;
 
-    setState(() {
-      isLoading = true;
-      errorMessage = null;
-    });
+    final auth = context.read<AuthProvider>();
+    final result = await auth.forgotPassword(email: emailController.text);
+    if (!mounted || result == null) return;
 
-    try {
-      final result = await ApiService.instance.forgotPassword(
-        email: emailController.text,
-      );
-      if (!mounted) return;
-
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmailVerificationPage(
-            email: emailController.text.trim(),
-            verificationCode: result.verificationCode ?? '',
-            initialExpiresInSeconds: result.expiresInSeconds,
-            isPasswordReset: true,
-          ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EmailVerificationPage(
+          email: emailController.text.trim(),
+          initialExpiresInSeconds: result.expiresInSeconds,
+          isPasswordReset: true,
         ),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(
-        () => errorMessage = 'Could not request reset code. Please try again.',
-      );
-    } finally {
-      if (mounted) setState(() => isLoading = false);
-    }
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final isLoading = auth.isLoading;
+    final errorMessage = auth.errorMessage;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5FAF8),
       body: SafeArea(
@@ -83,9 +74,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                   const Text(
                     'Forgot Password',
                     style: TextStyle(
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
                     ),
                   ),
                 ],
@@ -117,15 +107,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       const Text(
                         'Reset your password',
                         style: TextStyle(
-                          fontSize: 22,
+                          fontSize: 23,
                           fontWeight: FontWeight.bold,
-                          fontFamily: 'serif',
                         ),
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Enter the email linked to your Revnexa account and we will send a 6-digit password reset code.',
-                        style: TextStyle(fontSize: 13, color: Colors.black87),
+                        'Enter the email linked to your Revnexa account and we will send a 6-digit OTP to your email.',
+                        style: TextStyle(fontSize: 14.5, color: Colors.black87),
                       ),
                       const SizedBox(height: 18),
 
@@ -143,14 +132,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                               const Icon(
                                 Icons.error_outline,
                                 color: Color(0xFFC62828),
-                                size: 18,
+                                size: 19,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  errorMessage!,
+                                  errorMessage,
                                   style: const TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 14,
                                     color: Color(0xFF7F1D1D),
                                   ),
                                 ),
@@ -164,7 +153,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       const Text(
                         'Registered Email',
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -173,11 +162,13 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                         controller: emailController,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontSize: 15),
                         onFieldSubmitted: (_) =>
                             isLoading ? null : _sendResetCode(),
                         decoration: InputDecoration(
                           hintText: 'you@example.com',
-                          prefixIcon: const Icon(Icons.mail_outline, size: 18),
+                          hintStyle: const TextStyle(fontSize: 14.5),
+                          prefixIcon: const Icon(Icons.mail_outline, size: 19),
                           filled: true,
                           fillColor: Colors.white,
                           contentPadding: const EdgeInsets.all(14),
@@ -208,7 +199,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       const SizedBox(height: 16),
                       SizedBox(
                         width: double.infinity,
-                        height: 48,
+                        height: 50,
                         child: ElevatedButton(
                           onPressed: isLoading ? null : _sendResetCode,
                           style: ElevatedButton.styleFrom(
@@ -229,9 +220,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                   ),
                                 )
                               : const Text(
-                                  'Send Reset Code',
+                                  'Send OTP',
                                   style: TextStyle(
-                                    fontSize: 14,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -251,7 +242,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                 children: [
                   const Text(
                     'Remembered your password? ',
-                    style: TextStyle(fontSize: 13),
+                    style: TextStyle(fontSize: 14.5),
                   ),
                   GestureDetector(
                     onTap: () => Navigator.pop(context),
@@ -259,7 +250,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       'Sign in',
                       style: TextStyle(
                         color: teal,
-                        fontSize: 13,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.bold,
                       ),
                     ),

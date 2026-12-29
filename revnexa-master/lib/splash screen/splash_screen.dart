@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../Homepage.dart';
-import '../services/api_service.dart';
+import '../providers/auth_provider.dart';
 import '../welcome screen/welcome_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -21,17 +22,8 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _bootstrap() async {
-    await ApiService.instance.init();
-    bool hasValidSession = false;
-
-    if (ApiService.instance.isAuthenticated) {
-      try {
-        await ApiService.instance.getMe();
-        hasValidSession = true;
-      } catch (_) {
-        await ApiService.instance.logout();
-      }
-    }
+    final auth = context.read<AuthProvider>();
+    final hasValidSession = await auth.bootstrapSession();
 
     await Future.delayed(const Duration(milliseconds: 1200));
     if (!mounted || _navigated) return;
@@ -90,17 +82,16 @@ class _SplashScreenState extends State<SplashScreen> {
                     const Text(
                       'Revnexa',
                       style: TextStyle(
-                        fontSize: 23,
+                        fontSize: 25,
                         fontWeight: FontWeight.bold,
-                        fontFamily: 'Georgia',
                         color: Color(0xFF111817),
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 4),
                     const Text(
                       'AI-Powered Review Trust',
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 14,
                         color: Color(0xFF626D6B),
                       ),
                     ),
@@ -128,7 +119,7 @@ class _SplashScreenState extends State<SplashScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     OutlinedButton(
                       onPressed: _goToWelcome,
                       style: OutlinedButton.styleFrom(
@@ -136,8 +127,8 @@ class _SplashScreenState extends State<SplashScreen> {
                         side: const BorderSide(color: Color(0xFFD5DEDB)),
                         backgroundColor: const Color(0xFFF5FAF9),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 7,
+                          horizontal: 20,
+                          vertical: 9,
                         ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(25),
@@ -149,20 +140,20 @@ class _SplashScreenState extends State<SplashScreen> {
                           Text(
                             'Get Started',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           SizedBox(width: 9),
-                          Icon(Icons.arrow_forward, size: 15),
+                          Icon(Icons.arrow_forward, size: 16),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 12),
                     const Text(
                       'NLP Review Verification • V1.0',
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 12.5,
                         color: Color(0xFF424D4A),
                         fontWeight: FontWeight.w500,
                       ),

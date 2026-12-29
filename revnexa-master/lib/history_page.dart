@@ -1,22 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'models/models.dart';
 import 'prediction_result.dart';
-import 'services/api_service.dart';
+import 'providers/auth_provider.dart';
+import 'providers/review_provider.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({
     super.key,
-    this.refreshSignal = 0,
     this.onScanAnother,
-    this.onDataChanged,
   });
 
-  final int refreshSignal;
   final VoidCallback? onScanAnother;
-  final VoidCallback? onDataChanged;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -41,22 +39,14 @@ class _HistoryPageState extends State<HistoryPage> {
   String _selectedType = 'All';
   String _selectedCategory = 'All';
   bool _savedOnly = false;
-  bool _isLoading = true;
-  String? _errorMessage;
-  List<ReviewAnalysisModel> _reviews = const [];
 
   @override
   void initState() {
     super.initState();
-    _loadReviews();
-  }
-
-  @override
-  void didUpdateWidget(covariant HistoryPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.refreshSignal != widget.refreshSignal) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _loadReviews();
-    }
+    });
   }
 
   @override
@@ -67,57 +57,29 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   void _onSearchChanged(String _) {
+    setState(() {});
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), _loadReviews);
   }
 
   Future<void> _loadReviews() async {
-    if (!mounted) return;
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final results = await ApiService.instance.getReviews(
-        search: _searchController.text,
-        type: _selectedType,
-        category: _selectedCategory,
-        savedOnly: _savedOnly,
-      );
-      if (!mounted) return;
-      setState(() => _reviews = results);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMessage = e.message);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _errorMessage = 'Failed to load review history.');
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+    await context.read<ReviewProvider>().loadHistory(
+          search: _searchController.text,
+          type: _selectedType,
+          category: _selectedCategory,
+          savedOnly: _savedOnly,
+        );
   }
 
   Future<void> _toggleSave(ReviewAnalysisModel item) async {
-    try {
-      final updated = await ApiService.instance.toggleSaveReview(
-        item.id,
-        isSaved: !item.isSaved,
-      );
-      if (!mounted) return;
-      setState(() {
-        if (_savedOnly && !updated.isSaved) {
-          _reviews = _reviews.where((r) => r.id != item.id).toList();
-        } else {
-          _reviews =
-              _reviews.map((r) => r.id == item.id ? updated : r).toList();
-        }
-      });
-      widget.onDataChanged?.call();
-    } on ApiException catch (e) {
-      if (!mounted) return;
+    final result = await context.read<ReviewProvider>().toggleSaveReview(
+          item.id,
+          isSaved: !item.isSaved,
+        );
+    if (!mounted) return;
+    if (result.error != null) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+          .showSnackBar(SnackBar(content: Text(result.error!)));
     }
   }
 
@@ -144,25 +106,25 @@ class _HistoryPageState extends State<HistoryPage> {
     );
     if (confirmed != true || !mounted) return;
 
-    try {
-      await ApiService.instance.deleteReview(item.id);
-      if (!mounted) return;
-      setState(() {
-        _reviews = _reviews.where((r) => r.id != item.id).toList();
-      });
-      widget.onDataChanged?.call();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Analysis deleted.')),
-      );
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+    final err = await context.read<ReviewProvider>().deleteReview(
+          item.id,
+          authProvider: context.read<AuthProvider>(),
+        );
+    if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
     }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Analysis deleted.')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final reviewProvider = context.watch<ReviewProvider>();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAF9),
       appBar: AppBar(
@@ -172,7 +134,7 @@ class _HistoryPageState extends State<HistoryPage> {
         title: const Text(
           'Analysis History',
           style: TextStyle(
-            fontSize: 18,
+            fontSize: 19,
             fontWeight: FontWeight.w700,
             color: Color(0xFF131A1F),
           ),
@@ -181,12 +143,12 @@ class _HistoryPageState extends State<HistoryPage> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilterChip(
-              label: const Text('Saved', style: TextStyle(fontSize: 12)),
+              label: const Text('Saved', style: TextStyle(fontSize: 13.5)),
               selected: _savedOnly,
               showCheckmark: false,
               avatar: Icon(
                 _savedOnly ? Icons.bookmark : Icons.bookmark_border,
-                size: 16,
+                size: 17,
                 color: _savedOnly ? Colors.white : _teal,
               ),
               selectedColor: _teal,
@@ -217,16 +179,18 @@ class _HistoryPageState extends State<HistoryPage> {
                   TextField(
                     controller: _searchController,
                     onChanged: _onSearchChanged,
+                    style: const TextStyle(fontSize: 14),
                     decoration: InputDecoration(
                       hintText: 'Search product, review, or category...',
-                      hintStyle: const TextStyle(fontSize: 12),
-                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintStyle: const TextStyle(fontSize: 13.5),
+                      prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchController.text.isEmpty
                           ? null
                           : IconButton(
-                              icon: const Icon(Icons.clear, size: 18),
+                              icon: const Icon(Icons.clear, size: 19),
                               onPressed: () {
                                 _searchController.clear();
+                                setState(() {});
                                 _loadReviews();
                               },
                             ),
@@ -248,7 +212,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             label: Text(
                               type,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 13,
                                 color: selected ? Colors.white : Colors.black87,
                               ),
                             ),
@@ -277,7 +241,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             label: Text(
                               cat,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 13,
                                 color: selected ? _teal : Colors.black54,
                                 fontWeight: selected
                                     ? FontWeight.w700
@@ -304,7 +268,7 @@ class _HistoryPageState extends State<HistoryPage> {
               child: RefreshIndicator(
                 color: _teal,
                 onRefresh: _loadReviews,
-                child: _buildBody(),
+                child: _buildBody(reviewProvider),
               ),
             ),
           ],
@@ -313,12 +277,12 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Widget _buildBody() {
-    if (_isLoading) {
+  Widget _buildBody(ReviewProvider provider) {
+    if (provider.isHistoryLoading) {
       return const Center(child: CircularProgressIndicator(color: _teal));
     }
 
-    if (_errorMessage != null) {
+    if (provider.historyError != null) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -326,9 +290,9 @@ class _HistoryPageState extends State<HistoryPage> {
           const Icon(Icons.cloud_off_outlined, size: 42, color: Colors.black45),
           const SizedBox(height: 12),
           Text(
-            _errorMessage!,
+            provider.historyError!,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.black87),
+            style: const TextStyle(fontSize: 14.5, color: Colors.black87),
           ),
           const SizedBox(height: 12),
           Center(
@@ -341,7 +305,8 @@ class _HistoryPageState extends State<HistoryPage> {
       );
     }
 
-    if (_reviews.isEmpty) {
+    final reviews = provider.historyReviews;
+    if (reviews.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -351,13 +316,13 @@ class _HistoryPageState extends State<HistoryPage> {
           const Text(
             'No analyses found',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           const Text(
             'Try clearing your filters or analyze a new product review.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.black54),
+            style: TextStyle(fontSize: 14.5, color: Colors.black54),
           ),
           if (widget.onScanAnother != null) ...[
             const SizedBox(height: 16),
@@ -366,7 +331,10 @@ class _HistoryPageState extends State<HistoryPage> {
                 style: FilledButton.styleFrom(backgroundColor: _teal),
                 onPressed: widget.onScanAnother,
                 icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                label: const Text('Analyze Review'),
+                label: const Text(
+                  'Analyze Review',
+                  style: TextStyle(fontSize: 14.5),
+                ),
               ),
             ),
           ],
@@ -376,9 +344,9 @@ class _HistoryPageState extends State<HistoryPage> {
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 16),
-      itemCount: _reviews.length,
+      itemCount: reviews.length,
       itemBuilder: (context, index) {
-        final item = _reviews[index];
+        final item = reviews[index];
         return _HistoryCard(
           item: item,
           onTap: () async {
@@ -389,10 +357,6 @@ class _HistoryPageState extends State<HistoryPage> {
                   analysis: item,
                   fetchLatest: true,
                   onScanAnother: widget.onScanAnother,
-                  onChanged: () {
-                    _loadReviews();
-                    widget.onDataChanged?.call();
-                  },
                 ),
               ),
             );
@@ -438,7 +402,7 @@ class _HistoryCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(15),
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(15),
@@ -453,7 +417,7 @@ class _HistoryCard extends StatelessWidget {
                   child: Text(
                     item.productName,
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 15,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -461,7 +425,7 @@ class _HistoryCard extends StatelessWidget {
                 Text(
                   '${item.confidencePercent}%',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: statusColor,
                   ),
@@ -471,7 +435,7 @@ class _HistoryCard extends StatelessWidget {
             const SizedBox(height: 3),
             Text(
               '${item.category} • ${item.timestampLabel}',
-              style: const TextStyle(fontSize: 10.5, color: Colors.black54),
+              style: const TextStyle(fontSize: 12.5, color: Colors.black54),
             ),
             const SizedBox(height: 6),
             Text(
@@ -479,7 +443,7 @@ class _HistoryCard extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 11.5,
+                fontSize: 13.5,
                 height: 1.4,
                 color: Colors.black87,
               ),
@@ -489,7 +453,7 @@ class _HistoryCard extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 9,
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
@@ -501,14 +465,14 @@ class _HistoryCard extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.verified_user_outlined,
-                        size: 11,
+                        size: 13,
                         color: statusColor,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 5),
                       Text(
                         item.statusLabel,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: statusColor,
                         ),
@@ -520,7 +484,7 @@ class _HistoryCard extends StatelessWidget {
                 IconButton(
                   icon: Icon(
                     item.isSaved ? Icons.bookmark : Icons.bookmark_border,
-                    size: 18,
+                    size: 20,
                     color: item.isSaved
                         ? const Color(0xFF087F75)
                         : Colors.black45,
@@ -532,7 +496,7 @@ class _HistoryCard extends StatelessWidget {
                 IconButton(
                   icon: const Icon(
                     Icons.delete_outline,
-                    size: 18,
+                    size: 20,
                     color: Color(0xFFC62828),
                   ),
                   onPressed: onDelete,

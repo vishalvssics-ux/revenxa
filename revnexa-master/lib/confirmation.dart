@@ -34,7 +34,7 @@ class ConfirmationPage extends StatelessWidget {
             // Header
             Container(
               margin: const EdgeInsets.all(15),
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
@@ -43,21 +43,20 @@ class ConfirmationPage extends StatelessWidget {
               child: Row(
                 children: [
                   CircleAvatar(
-                    radius: 12,
+                    radius: 13,
                     backgroundColor: teal,
                     child: const Icon(
                       Icons.shield,
                       color: Colors.white,
-                      size: 15,
+                      size: 16,
                     ),
                   ),
                   const SizedBox(width: 8),
                   const Text(
                     'Revnexa',
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 17,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
                     ),
                   ),
                 ],
@@ -79,21 +78,20 @@ class ConfirmationPage extends StatelessWidget {
               child: Column(
                 children: [
                   CircleAvatar(
-                    radius: 22,
+                    radius: 24,
                     backgroundColor: const Color(0xFFE0F5F0),
                     child: Icon(
                       Icons.check_circle,
                       color: teal,
-                      size: 28,
+                      size: 30,
                     ),
                   ),
                   const SizedBox(height: 14),
                   Text(
                     heading,
                     style: const TextStyle(
-                      fontSize: 19,
+                      fontSize: 21,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'serif',
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -101,7 +99,7 @@ class ConfirmationPage extends StatelessWidget {
                     description,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 14.5,
                       height: 1.45,
                       color: Colors.black87,
                     ),
@@ -111,7 +109,7 @@ class ConfirmationPage extends StatelessWidget {
                   if (!isPasswordReset) ...[
                     SizedBox(
                       width: double.infinity,
-                      height: 44,
+                      height: 46,
                       child: ElevatedButton(
                         onPressed: () {
                           Navigator.pushAndRemoveUntil(
@@ -132,7 +130,7 @@ class ConfirmationPage extends StatelessWidget {
                         child: const Text(
                           'Continue to Home',
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -143,7 +141,7 @@ class ConfirmationPage extends StatelessWidget {
 
                   SizedBox(
                     width: double.infinity,
-                    height: 44,
+                    height: 46,
                     child: isPasswordReset
                         ? ElevatedButton(
                             onPressed: () {
@@ -165,7 +163,7 @@ class ConfirmationPage extends StatelessWidget {
                             child: const Text(
                               'Back to Sign In',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 14.5,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -190,7 +188,7 @@ class ConfirmationPage extends StatelessWidget {
                             ),
                             child: const Text(
                               'Back to Sign In',
-                              style: TextStyle(fontSize: 13),
+                              style: TextStyle(fontSize: 14.5),
                             ),
                           ),
                   ),
@@ -203,7 +201,7 @@ class ConfirmationPage extends StatelessWidget {
             // Footer
             Container(
               margin: const EdgeInsets.all(15),
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               width: double.infinity,
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -213,7 +211,7 @@ class ConfirmationPage extends StatelessWidget {
               child: const Text(
                 'Protected by Revnexa Account Security',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10),
+                style: TextStyle(fontSize: 12.5),
               ),
             ),
           ],
